@@ -8,7 +8,7 @@
     "jtwjs-desk@jtwjs-local": true,
     "plannotator@plannotator": true,
     "postman@claude-plugins-official": false,
-    "swift-lsp@claude-plugins-official": true,
+    "swift-lsp@claude-plugins-official": false,
     "understand-anything@understand-anything": true
   },
   "extraKnownMarketplaces": {
