@@ -56,6 +56,7 @@ class _Segment:
     status: str
     start: float
     timed_out: bool = False
+    notified: bool = False  # 이 구간의 승인 대기 알림을 냈나
 
 
 @dataclass
@@ -90,7 +91,8 @@ class Board:
         self._last_written = sig
         return [_record(now, kind, entries, reason)]
 
-    def tick(self, agents: list, now: float) -> Tick:
+    def tick(self, agents: list, now: float, tracks=None) -> Tick:
+        """tracks: 알림 · 깨우기 대상 이름 집합. 빈 집합이면 아무도 대상이 아니고, None이면 지휘 밖 모든 칸이다."""
         t = Tick()
         self._prompt_entries = []
         conductor_status = None
@@ -107,9 +109,12 @@ class Board:
             if seg is None or seg.status != status:
                 seg = _Segment(status, now)
                 self._segments[key] = seg
-                if status == "blocked":
-                    t.notifications.append(("승인 대기", f"{key} 승인 창에서 기다림"))
-            if not seg.timed_out and now - seg.start >= self.timeout_s:
+            # 장부에 없는 칸은 줄에만 보인다. 장부에 늦게 올라온 칸도 그 구간의 알림 · 시간 초과를 한 번 받는다
+            watched = tracks is None or key in tracks
+            if watched and status == "blocked" and not seg.notified:
+                seg.notified = True
+                t.notifications.append(("승인 대기", f"{key} 승인 창에서 기다림"))
+            if watched and not seg.timed_out and now - seg.start >= self.timeout_s:
                 seg.timed_out = True
                 if status in TIMEOUT_STATES:
                     minutes = int((now - seg.start) // 60)
@@ -162,7 +167,7 @@ class Board:
 # ---- 토큰 · 장부 · 신뢰 값 · 백업 · 상태판 글 (입출력 없음) ----
 
 TRUST_BACKUP_KEEP = 5  # ADR-001 「결정할 것」 5번
-_BACKUP_RE = re.compile(r"^claude\.json\.(\d{8}-\d{6})$")
+_BACKUP_RE = re.compile(r"^claude\.json\.(\d{8}-\d{6})(?:-(\d+))?$")  # 같은 초면 -1, -2 …
 
 
 def project_dir(cwd: str) -> str:
@@ -326,8 +331,8 @@ def trust_only_changed(old_text: str, new_text: str, folder: str) -> bool:
 
 def backups_to_delete(names: list, keep: int) -> list:
     """`claude.json.<YYYYmmdd-HHMMSS>` 중 최근 keep개를 남기고 지울 이름(오래된 것부터)."""
-    stamped = sorted((m.group(1), n) for n in names for m in [_BACKUP_RE.match(n)] if m)
-    return [n for _, n in stamped[:max(len(stamped) - keep, 0)]]
+    stamped = sorted((m.group(1), int(m.group(2) or 0), n) for n in names for m in [_BACKUP_RE.match(n)] if m)
+    return [n for _, _, n in stamped[:max(len(stamped) - keep, 0)]]
 
 
 def display_width(s: str) -> int:
@@ -398,12 +403,16 @@ class HerdrError(Exception):
 class Herdr:
     """herdr CLI 부르기. session이 있으면 늘 `--session`을 붙인다."""
 
-    def __init__(self, session: Optional[str]):
+    def __init__(self, session: Optional[str], timeout_s: float = 10.0):
         self.session = session
+        self.timeout_s = timeout_s
 
     def __call__(self, *args: str) -> Any:
         cmd = ["herdr"] + (["--session", self.session] if self.session else []) + list(args)
-        r = subprocess.run(cmd, capture_output=True, text=True)
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=self.timeout_s)
+        except subprocess.TimeoutExpired:
+            raise HerdrError("timeout", f"herdr {' '.join(args[:2])}가 {self.timeout_s:g}초 안에 끝나지 않았다")
         data = None
         for text in (r.stdout, r.stderr):
             try:
@@ -466,6 +475,7 @@ def write_trust(folder: str) -> bool:
     try:
         with open(path, encoding="utf-8") as f:
             original = f.read()
+            read_stat = os.fstat(f.fileno())
         new = set_trust(original, folder)
     except (OSError, ValueError) as e:
         _warn(f"신뢰 실패: {path}를 읽지 못했다({e}). 파일은 그대로 둔다")
@@ -476,8 +486,20 @@ def write_trust(folder: str) -> bool:
     tmp = None
     try:
         os.makedirs(backup_dir, exist_ok=True)
-        backup = os.path.join(backup_dir, "claude.json." + datetime.now().strftime("%Y%m%d-%H%M%S"))
-        fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        base = os.path.join(backup_dir, "claude.json." + stamp)
+        # 같은 초 백업은 지금 있는 것 중 가장 큰 번호 다음을 쓴다(지워진 번호를 다시 쓰면 시각 순이 꼬인다)
+        used = [int(m.group(2) or 0) for m in map(_BACKUP_RE.match, os.listdir(backup_dir))
+                if m and m.group(1) == stamp]
+        n = max(used) + 1 if used else 0
+        backup = f"{base}-{n}" if n else base
+        while True:  # 이미 있는 백업은 덮지 않는다
+            try:
+                fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                break
+            except FileExistsError:
+                n += 1
+                backup = f"{base}-{n}"
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             os.fchmod(f.fileno(), 0o600)
             f.write(original)
@@ -486,18 +508,24 @@ def write_trust(folder: str) -> bool:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             os.fchmod(f.fileno(), mode)
             f.write(new)
+        now_stat = os.stat(path)
+        if (now_stat.st_size, now_stat.st_mtime_ns) != (read_stat.st_size, read_stat.st_mtime_ns):
+            _warn(f"신뢰 실패: 읽은 뒤 {path}가 바뀌었다. 덮지 않는다")
+            os.unlink(tmp)
+            return False
         os.replace(tmp, path)
         tmp = None
         with open(path, encoding="utf-8") as f:
             reread = f.read()
-    except OSError as e:
-        if tmp is not None:
+    except (OSError, ValueError) as e:  # ValueError: 인코딩할 수 없는 글자 등
+        _warn(f"신뢰 실패: 쓰기 중 오류({e.__class__.__name__}: {e})")
+        return False
+    finally:
+        if tmp is not None and os.path.exists(tmp):
             try:
                 os.unlink(tmp)
             except OSError:
                 pass
-        _warn(f"신뢰 실패: 쓰기 중 오류({e})")
-        return False
     if not trust_only_changed(original, reread, folder):
         _warn(f"신뢰 실패: 다시 읽은 {path}에 신뢰 값 말고도 바뀐 것이 있다. 백업: {backup}")
         return False
@@ -613,6 +641,62 @@ def _epoch_of(iso) -> Optional[float]:
         return None
 
 
+class _Transcript:
+    """대화 기록 하나의 이어 읽기 상태: 읽은 바이트 위치 · 응답 id별 (출력 토큰, 시각)."""
+
+    def __init__(self):
+        self.pos = 0
+        self.by_id: Dict[str, Tuple[int, Optional[float]]] = {}
+        self.no_id: List[Tuple[int, Optional[float]]] = []
+
+    def feed(self, path: str) -> None:
+        size = os.path.getsize(path)
+        if size < self.pos:  # 줄어들었으면 처음부터
+            self.__init__()
+        if size == self.pos:
+            return
+        with open(path, "rb") as f:
+            f.seek(self.pos)
+            chunk = f.read()
+        end = chunk.rfind(b"\n")
+        if end < 0:  # 줄바꿈 없는 끝 줄은 완성된 뒤 센다
+            return
+        self.pos += end + 1
+        for raw in chunk[:end].split(b"\n"):
+            try:
+                obj = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                continue
+            if not isinstance(obj, dict) or obj.get("type") != "assistant":
+                continue
+            msg = obj.get("message")
+            if not isinstance(msg, dict) or not isinstance(msg.get("usage"), dict):
+                continue
+            out = msg["usage"].get("output_tokens")
+            if not isinstance(out, int) or isinstance(out, bool):
+                continue
+            ts = _utc_epoch(obj.get("timestamp"))
+            mid = msg.get("id")
+            if not isinstance(mid, str):
+                self.no_id.append((out, ts))
+                continue
+            prev = self.by_id.get(mid)
+            if prev is None:
+                self.by_id[mid] = (out, ts)
+            else:  # 같은 응답 id는 가장 큰 값 하나로 센다
+                self.by_id[mid] = (max(prev[0], out), max([t for t in (prev[1], ts) if t is not None], default=None))
+
+    def totals(self, day_start=None) -> tuple:
+        total, last = 0, None
+        for out, ts in list(self.by_id.values()) + self.no_id:
+            if day_start is not None and (ts is None or ts < day_start):
+                continue
+            total += out
+            if ts is not None and (last is None or ts > last):
+                last = ts
+        return total, last
+
+
 class BoardLoop:
     """상태판 한 바퀴: herdr 읽기 → 판정 → 알림 · 깨우기 · 기록 → 그리기."""
 
@@ -625,7 +709,7 @@ class BoardLoop:
         self.ledger_path = os.path.join(self.state, "tracks.jsonl")
         self.wake_path = os.path.join(self.state, "wake.jsonl")
         self.notify_log = os.environ.get("SEAT_NOTIFY_LOG")
-        self._token_cache: Dict[str, tuple] = {}
+        self._transcripts: Dict[str, _Transcript] = {}
         self._procs: List[Tuple[str, subprocess.Popen]] = []
 
     # ── 알림 ──
@@ -658,24 +742,27 @@ class BoardLoop:
 
     # ── 토큰 ──
     def _tokens(self, start: Optional[dict], day_start=None) -> tuple:
-        """(total, last_ts). 대화 기록이 없으면 (None, None). 크기 · 수정 시각이 같으면 다시 읽지 않는다."""
-        if not start or not start.get("session_id") or not start.get("cwd"):
+        """(total, last_ts). 대화 기록이 없으면 (None, None). 늘어난 만큼만 이어 읽는다."""
+        if not start or not isinstance(start.get("session_id"), str) or not isinstance(start.get("cwd"), str):
             return None, None
         path = os.path.join(_projects_dir(), project_dir(start["cwd"]), f"{start['session_id']}.jsonl")
+        tr = self._transcripts.setdefault(path, _Transcript())
         try:
-            st = os.stat(path)
+            tr.feed(path)
         except OSError:
+            self._transcripts.pop(path, None)
             return None, None
-        key = (st.st_size, st.st_mtime_ns, day_start)
-        cached = self._token_cache.get(path)
-        if cached and cached[0] == key:
-            return cached[1]
-        result = output_tokens(_read_lines(path), day_start=day_start)
-        self._token_cache[path] = (key, result)
-        return result
+        return tr.totals(day_start)
 
     # ── 한 바퀴 ──
     def once(self, now: float, width: int = 80) -> str:
+        """한 바퀴를 돌고 그린 글을 돌려준다. 뜻밖의 예외는 밖으로 내지 않고 머리줄 경고로 그린다."""
+        try:
+            return self._once(now, width)
+        except Exception as e:  # noqa: BLE001 — 상태판은 죽지 않고 다음 바퀴에 처음부터 다시 돈다
+            return self._render(self._header(now, None, None, [f"상태판 오류({e.__class__.__name__})"]), [], width)
+
+    def _once(self, now: float, width: int) -> str:
         warnings: List[str] = []
         self._reap(warnings)
         # 장부를 agent list보다 먼저 읽는다: 그 사이 track이 쓴 시작 줄을 「닫힘」으로 잘못 보지 않게
@@ -685,7 +772,8 @@ class BoardLoop:
         except HerdrError:
             return self._render(self._header(now, None, None, ["herdr 연결 안 됨"]), [], width)
 
-        tick = self.board.tick(agents, now)
+        opened = open_tracks(ledger)
+        tick = self.board.tick(agents, now, tracks={t.get("name") for t in opened})
         for title, body in tick.notifications:
             self._notify(title, body, warnings)
 
@@ -700,10 +788,15 @@ class BoardLoop:
             _append_jsonl(self.wake_path, rec)
 
         alive = {ag.get("name") for ag in agents}
-        for start in open_tracks(ledger):
+        for start in opened:
             if start.get("name") not in alive:
                 total, last_ts = self._tokens(start)
-                _append_jsonl(self.ledger_path, close_record(start, total or 0, last_ts, now))
+                try:
+                    rec = close_record(start, total or 0, last_ts, now)
+                except (KeyError, TypeError, ValueError):
+                    warnings.append(f"장부 줄 꼴이 다름({start.get('name')})")
+                    continue
+                _append_jsonl(self.ledger_path, rec)
 
         starts = [r for r in _json_lines(ledger) if r.get("kind") == "start"]
         latest = {}
