@@ -338,5 +338,74 @@ class Given_신뢰_값을_쓸_때(GuardTest):
         self.assertEqual(self.leftovers(), [])
 
 
+# ── Step 10: 토큰 세기 한 벌 (리뷰 2회차) ─────────────────────────
+
+def raw_asst(out, epoch: float, **msg) -> str:
+    """응답 id를 마음대로(없음 · 정수 등) 줄 수 있는 assistant 줄."""
+    m = {"usage": {"input_tokens": 1, "output_tokens": out}}
+    m.update(msg)
+    return json.dumps({"type": "assistant", "message": m, "timestamp": utc(epoch)})
+
+
+class Given_토큰_세기_한_벌(GuardTest):
+    def test_id_없는_응답은_각각_센다(self):
+        lines = [raw_asst(30, B - 20), raw_asst(40, B - 10)]
+        self.assertEqual(seat.output_tokens(lines), (70, float(B - 10)))
+
+    def test_출력_토큰이_bool이면_건너뛴다(self):
+        lines = [raw_asst(True, B - 20, id="m-bool"), raw_asst(5, B - 10, id="m-ok")]
+        self.assertEqual(seat.output_tokens(lines), (5, float(B - 10)))
+
+    def test_문자열이_아닌_응답_id는_id_없는_응답으로_센다(self):
+        lines = [raw_asst(50, B - 20, id=7), raw_asst(60, B - 10, id=7)]
+        self.assertEqual(seat.output_tokens(lines), (110, float(B - 10)))
+
+    def test_상태판의_트랙_출력은_output_tokens와_같은_규칙으로_센다(self):
+        lines = [
+            asst("m1", 100, B - 100), asst("m1", 120, B - 90),  # 같은 문자열 id → 가장 큰 값 하나
+            raw_asst(30, B - 80), raw_asst(40, B - 70),  # id 없음 → 각각
+            raw_asst(True, B - 60, id="m-bool"),  # bool → 건너뜀
+            raw_asst(50, B - 50, id=7), raw_asst(60, B - 40, id=7),  # 정수 id → id 없음처럼 각각
+            json.dumps({"type": "user", "message": {"content": "질문"}, "timestamp": utc(B - 30)}),
+            "{깨진 줄",
+        ]
+        self.ledger_start()
+        self.write(self.transcript(), ("\n".join(lines) + "\n").encode("utf-8"), mode="wb")
+        h, loop = self.loop([cond(), ag("a-verify", "working", "w1:p2")])
+        board = self.track_tokens(loop.once(B))
+        self.assertEqual((board, str(seat.output_tokens(lines)[0])), ("300", "300"))
+
+
+# ── Step 10: 장부 · agent 목록이 깨졌을 때 (리뷰 2회차) ────────────
+
+class Given_장부나_agent_목록이_깨졌을_때(GuardTest):
+    def notes(self):
+        p = self.root / "notify.jsonl"
+        return [json.loads(l) for l in p.read_text(encoding="utf-8").splitlines()] if p.exists() else []
+
+    def test_장부에_utf8이_잘린_줄이_있어도_승인_대기_알림이_난다(self):
+        whole = json.dumps({"kind": "start", "name": "한글-verify"}, ensure_ascii=False).encode("utf-8")
+        broken = whole[:whole.index("한".encode("utf-8")) + 2]  # 한글 3바이트 중 2바이트에서 끊김
+        self.write(self.state / "tracks.jsonl", broken + b"\n", mode="wb")  # 쓰다가 끊긴 줄(바이트 중간에서 잘림)
+        self.ledger_start()
+        h, loop = self.loop([cond(), ag("a-verify", "blocked", "w1:p2")])
+        text = loop.once(B)
+        self.assertNotIn("상태판 오류", text)
+        self.assertEqual([n["title"] for n in self.notes()], ["승인 대기"])
+
+    def test_agent_목록에_꼴이_다른_항목이_섞인_바퀴는_구간을_바꾸지_않는다(self):
+        self.ledger_start()
+        h, loop = self.loop([cond(), ag("a-verify", "blocked", "w1:p2")])
+        h.list_result = {"agents": [cond(), ag("a-verify", "blocked", "w1:p2"), "x"]}
+        self.assertIn("상태판 오류", loop.once(B))
+        self.assertEqual(self.notes(), [])
+        self.assertEqual([json.loads(l)["kind"] for l in (self.state / "tracks.jsonl").read_text().splitlines()],
+                         ["start"])  # 꼴이 다른 바퀴에 트랙을 닫지 않는다
+        h.list_result = None
+        loop.once(B + 2)
+        loop.once(B + 4)
+        self.assertEqual([n["title"] for n in self.notes()], ["승인 대기"])
+
+
 if __name__ == "__main__":
     unittest.main()
