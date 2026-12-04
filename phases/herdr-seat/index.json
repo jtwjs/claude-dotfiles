@@ -28,9 +28,9 @@
     {
       "step": 4,
       "name": "seat-up-track",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 690bcd4"
+      "summary": "테스트 690bcd4 · 구현 8baca25 — up(탭 셋 · 지휘 · 상태판 칸) · track(신뢰 값 한 칸 + 백업 · 칸 나누기 · 장부), 판정 둘 통과(테스트 54개 71초). 실측: pane run 성공은 빈 출력 rc 0. 구현 선택: 신뢰 파일 링크면 실제 파일, 없으면 4, --prompt 실패는 경고만. 남은 위험: 같은 초 백업 두 번이면 앞 백업을 덮음"
     },
     {
       "step": 5,

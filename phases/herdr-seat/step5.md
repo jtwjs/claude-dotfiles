@@ -30,6 +30,8 @@
 9. 그리기: 화면을 지우고(`\x1b[H\x1b[2J`) `render(header, rows)`를 쓴다. header는 `seat 상태판 · <HH:MM:SS> · 시간 초과 <N>분 · 지휘 <이름> <상태 또는 없음> · 오늘 출력 <fmt_tokens>` + 경고가 있으면 덧붙임
 
 - `--timeout-min`은 소수를 받는다(테스트는 0.05처럼 짧게). `Board(conductor, timeout_s=timeout_min*60)`
+- `--interval`도 소수를 받는다(테스트는 0.5). `up`도 두 값을 소수로 받아 상태판 칸에 그대로 넘긴다(Step 4에서 이미 float)
+- 상태판 칸은 `up`이 띄운 것을 테스트가 그대로 쓴다. 그 칸의 `SEAT_*` 환경은 세션 서버에서 물려받는다
 - 상태 폴더 · 대화 기록 폴더는 `SEAT_STATE_DIR` · `SEAT_CLAUDE_PROJECTS`(ARCHITECTURE 「테스트용 환경 변수」)
 
 ## Acceptance Criteria
