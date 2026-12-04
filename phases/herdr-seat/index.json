@@ -42,9 +42,9 @@
     {
       "step": 6,
       "name": "sync-install",
-      "status": "pending",
+      "status": "completed",
       "tdd": false,
-      "summary": "기준 HEAD f378205 (tdd false)"
+      "summary": "기준 b5e5719 · 구현 d10d9cd — sync.sh가 ~/.config 아래 세 파일만 비교 · 백업 · 복사(받기만), README 범위 표 세 줄, 판정 둘 통과. 구현 세션이 가짜 HOME에서 새 루프만 떼어 돌려 확인. 실제 홈 설치는 머지 뒤(지휘에 먼저 알림)"
     },
     {
       "step": 7,
