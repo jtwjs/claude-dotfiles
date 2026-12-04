@@ -194,7 +194,7 @@ else
 fi
 
 # ── 5. import ───────────────────────────────────────────────
-for f in "$C/settings.json" "$CCS/settings.json" "$C/CLAUDE.md"; do
+for f in "$C/settings.json" "$CCS/settings.json" "$C/CLAUDE.md" $(for x in $CONFIG_FILES; do printf '%s ' "$HOME/.config/$x"; done); do
   [ -L "$f" ] && die "$f 가 심볼릭 링크입니다. 이 스크립트는 복사 방식만 지원합니다"
 done
 
