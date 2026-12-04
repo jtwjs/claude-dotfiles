@@ -6,6 +6,24 @@
 !/claude/
 !/ccstatusline/
 !/agents/
+!/CLAUDE.md
+!/.claude/
 .DS_Store
 *.bak
 .pending/
+
+# ── 하네스 (harness-init 이 추가) ────────────────────────────────────────────
+# 채점 리포트(weekly-readiness-check). 추세는 로컬에서만 본다.
+.claude/reports/
+
+# 디자인 레퍼런스 캡처(남의 화면) — 로컬 전용. 출처·목록을 적은 README 만 커밋한다(design-brief §0.5).
+# 캔버스 소스 .claude/design/canvas/ 는 ignore 하지 않는다 — 레포와 같이 버전관리하는 자산이다.
+.claude/design/references/*
+!.claude/design/references/README.md
+
+# 비밀값 파일(키 · 토큰). 커밋하면 값이 원격에 남는다.
+.env
+
+# ⚠️ 아래는 ignore 하지 않는다 — 이것들이 자산이다:
+#   .claude/harness.json  .claude/README.md  .claude/rules/  .claude/references/
+#   .gitignore 에 넣고 혼자 쓰면 자산이 아니라 dotfiles 다.
