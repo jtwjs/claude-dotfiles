@@ -6,9 +6,16 @@
 """
 from __future__ import annotations
 
+import argparse
 import json
+import os
 import re
+import shlex
+import subprocess
+import sys
+import tempfile
 import unicodedata
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -372,5 +379,269 @@ def render(header: str, rows: list, width: int = 80) -> str:
     return "\n".join(lines) + "\n"
 
 
+# ---- 셸: herdr · 파일 · 시계 (여기부터 입출력이 있다) ----
+
+SEAT_LABEL = "seat"
+TAB_COMMAND, TAB_TRACK, TAB_BACK = "지휘", "트랙", "뒤"
+ROLE_TAB = {"verify": TAB_TRACK, "impl": TAB_BACK}
+NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+
+
+class HerdrError(Exception):
+    def __init__(self, code: str, message: str = ""):
+        super().__init__(f"{code}: {message}" if message else code)
+        self.code = code
+
+
+class Herdr:
+    """herdr CLI 부르기. session이 있으면 늘 `--session`을 붙인다."""
+
+    def __init__(self, session: Optional[str]):
+        self.session = session
+
+    def __call__(self, *args: str) -> Any:
+        cmd = ["herdr"] + (["--session", self.session] if self.session else []) + list(args)
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        data = None
+        for text in (r.stdout, r.stderr):
+            try:
+                data = json.loads(text)
+                break
+            except ValueError:
+                continue
+        if r.returncode == 0 and isinstance(data, dict) and "result" in data:
+            return data["result"]
+        if r.returncode == 0 and not r.stdout.strip():  # pane run처럼 성공하면 아무것도 안 쓰는 명령
+            return {}
+        err = data.get("error") if isinstance(data, dict) else None
+        if isinstance(err, dict):
+            raise HerdrError(str(err.get("code")), str(err.get("message", "")))
+        raise HerdrError("herdr_failed", (r.stderr or r.stdout).strip()[:300])
+
+
+def _now_iso() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _state_dir() -> str:
+    return os.environ.get("SEAT_STATE_DIR") or os.path.expanduser("~/.local/state/herdr-seat")
+
+
+def _claude_json_path() -> str:
+    return os.environ.get("SEAT_CLAUDE_JSON") or os.path.expanduser("~/.claude.json")
+
+
+def _append_jsonl(path: str, obj: dict) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(obj, ensure_ascii=False) + "\n")
+
+
+def _ledger_start(name, track, role, session_id, cwd, pane_id) -> None:
+    _append_jsonl(os.path.join(_state_dir(), "tracks.jsonl"), {
+        "kind": "start", "name": name, "track": track, "role": role, "session_id": session_id,
+        "cwd": cwd, "pane_id": pane_id, "started_at": _now_iso(),
+    })
+
+
+def _warn(msg: str) -> None:
+    print(f"seat: {msg}", file=sys.stderr)
+
+
+def _seat_workspace(h: Herdr) -> Optional[str]:
+    for w in h("workspace", "list").get("workspaces", []):
+        if w.get("label") == SEAT_LABEL:
+            return w.get("workspace_id")
+    return None
+
+
+def write_trust(folder: str) -> bool:
+    """신뢰 파일에 folder의 신뢰 값을 쓴다(백업 → 임시 파일 → 이름 바꾸기 → 다시 읽어 확인).
+
+    쓸 것이 없거나 성공하면 True, 실패하면 경고를 쓰고 False. 깨진 파일은 건드리지 않는다.
+    """
+    path = os.path.realpath(_claude_json_path())  # 링크면 링크가 가리키는 파일을 바꾼다
+    try:
+        with open(path, encoding="utf-8") as f:
+            original = f.read()
+        new = set_trust(original, folder)
+    except (OSError, ValueError) as e:
+        _warn(f"신뢰 실패: {path}를 읽지 못했다({e}). 파일은 그대로 둔다")
+        return False
+    if new is None:
+        return True
+    backup_dir = os.path.join(_state_dir(), "backup")
+    tmp = None
+    try:
+        os.makedirs(backup_dir, exist_ok=True)
+        backup = os.path.join(backup_dir, "claude.json." + datetime.now().strftime("%Y%m%d-%H%M%S"))
+        fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            os.fchmod(f.fileno(), 0o600)
+            f.write(original)
+        mode = os.stat(path).st_mode & 0o7777
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".claude.json.seat-")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            os.fchmod(f.fileno(), mode)
+            f.write(new)
+        os.replace(tmp, path)
+        tmp = None
+        with open(path, encoding="utf-8") as f:
+            reread = f.read()
+    except OSError as e:
+        if tmp is not None:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+        _warn(f"신뢰 실패: 쓰기 중 오류({e})")
+        return False
+    if not trust_only_changed(original, reread, folder):
+        _warn(f"신뢰 실패: 다시 읽은 {path}에 신뢰 값 말고도 바뀐 것이 있다. 백업: {backup}")
+        return False
+    for name in backups_to_delete(os.listdir(backup_dir), TRUST_BACKUP_KEEP):
+        try:
+            os.unlink(os.path.join(backup_dir, name))
+        except OSError:
+            pass
+    return True
+
+
+def cmd_up(h: Herdr, a) -> int:
+    cwd = os.path.realpath(a.cwd)
+    if _seat_workspace(h) is not None:
+        _warn("seat 워크스페이스가 이미 있다")
+        return 2
+    created = h("workspace", "create", "--label", SEAT_LABEL, "--cwd", cwd, "--no-focus")
+    ws = created["workspace"]["workspace_id"]
+    root_pane = created["root_pane"]["pane_id"]
+    h("tab", "rename", created["tab"]["tab_id"], TAB_COMMAND)
+    for label in (TAB_TRACK, TAB_BACK):
+        h("tab", "create", "--workspace", ws, "--label", label, "--cwd", cwd, "--no-focus")
+    board_pane = h("pane", "split", root_pane, "--direction", "right", "--cwd", cwd,
+                   "--no-focus")["pane"]["pane_id"]
+    board_cmd = " ".join(shlex.quote(x) for x in [
+        sys.executable, os.path.abspath(__file__), "board", "--conductor", a.conductor,
+        "--timeout-min", f"{a.timeout_min:g}", "--interval", f"{a.interval:g}"])
+    h("pane", "run", board_pane, board_cmd)
+    sid = str(uuid.uuid4())
+    not_ready = False
+    try:
+        h("agent", "start", a.conductor, "--kind", "claude", "--pane", root_pane, "--",
+          "--session-id", sid, *a.claude_args)
+    except HerdrError as e:
+        if e.code != "agent_not_ready":
+            raise
+        not_ready = True
+    _ledger_start(a.conductor, None, "conductor", sid, cwd, root_pane)
+    if not_ready:
+        print(f"지휘 칸 {root_pane}이 시작 중 막혔다. 그 칸을 확인해 달라")
+        return 3
+    print(f"seat 준비: 지휘 {root_pane} · 상태판 {board_pane}")
+    return 0
+
+
+def cmd_track(h: Herdr, a) -> int:
+    name = f"{a.track}-{a.role}"
+    cwd = os.path.realpath(a.cwd)
+    ws = _seat_workspace(h)
+    tab = None
+    if ws is not None:
+        tab = next((t.get("tab_id") for t in h("tab", "list", "--workspace", ws).get("tabs", [])
+                    if t.get("label") == ROLE_TAB[a.role]), None)
+    if tab is None:
+        _warn(f"seat 워크스페이스의 「{ROLE_TAB[a.role]}」 탭이 없다. seat up을 먼저 부른다")
+        return 2
+    if any(ag.get("name") == name for ag in h("agent", "list").get("agents", [])):
+        _warn(f"{name} 에이전트가 이미 있다")
+        return 2
+
+    trust_ok = write_trust(cwd)
+
+    panes = [p for p in h("pane", "list", "--workspace", ws).get("panes", []) if p.get("tab_id") == tab]
+    direction = "right" if len(panes) % 2 == 1 else "down"
+    new_pane = h("pane", "split", panes[-1]["pane_id"], "--direction", direction, "--cwd", cwd,
+                 "--no-focus")["pane"]["pane_id"]
+    sid = str(uuid.uuid4())
+    not_ready = False
+    try:
+        h("agent", "start", name, "--kind", "claude", "--pane", new_pane, "--",
+          "--session-id", sid, *a.claude_args)
+    except HerdrError as e:
+        if e.code != "agent_not_ready":
+            _warn(f"{name} 시작 실패({e}). 이 명령이 만든 칸 {new_pane}을 닫는다")
+            try:
+                h("pane", "close", new_pane)
+            except HerdrError as close_err:
+                _warn(f"칸 {new_pane} 닫기 실패({close_err})")
+            return 1
+        not_ready = True
+        print(f"{new_pane}에서 확인 필요: {name}이 시작 중 막혔다"
+              + (". 프롬프트는 넣지 않았다" if a.prompt else ""))
+    if not not_ready and a.prompt:
+        try:
+            h("agent", "prompt", name, a.prompt)
+        except HerdrError as e:
+            _warn(f"{name}에 프롬프트를 넣지 못했다({e})")
+    _ledger_start(name, a.track, a.role, sid, cwd, new_pane)
+    if not trust_ok:
+        return 4
+    if not_ready:
+        return 3
+    print(f"{name} 띄움: {new_pane}")
+    return 0
+
+
+def cmd_board(h: Herdr, a) -> int:
+    _warn("board는 아직 없다(Step 5)")
+    return 1
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="seat.py", description="herdr 지휘 자리")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    up = sub.add_parser("up", help="seat 워크스페이스와 지휘 · 상태판 칸을 만든다")
+    tr = sub.add_parser("track", help="트랙 칸을 띄운다")
+    bd = sub.add_parser("board", help="상태판")
+    for sp in (up, tr, bd):
+        sp.add_argument("--session")
+    for sp in (up, tr):
+        sp.add_argument("--cwd", default=os.getcwd())
+    for sp in (up, bd):
+        sp.add_argument("--conductor", default="conductor")
+        sp.add_argument("--timeout-min", type=float, default=15)
+        sp.add_argument("--interval", type=float, default=2)
+    tr.add_argument("track")
+    tr.add_argument("--role", required=True)
+    tr.add_argument("--prompt")
+    return p
+
+
+def main(argv) -> int:
+    argv = list(argv)
+    claude_args: List[str] = []
+    if "--" in argv:
+        i = argv.index("--")
+        argv, claude_args = argv[:i], argv[i + 1:]
+    a = _parser().parse_args(argv)
+    a.claude_args = claude_args
+    if a.cmd == "track":
+        if a.role not in ROLE_TAB:
+            _warn(f"--role은 verify · impl 중 하나다: {a.role!r}")
+            return 2
+        if not NAME_RE.fullmatch(f"{a.track}-{a.role}"):
+            _warn(f"이름 {a.track}-{a.role}이 [a-z][a-z0-9_-]{{0,31}}에 맞지 않는다")
+            return 2
+    if os.environ.get("HERDR_ENV") != "1" and not a.session:
+        _warn("herdr 칸 밖이다. 기본 세션을 건드리지 않으려고 --session 없이는 herdr를 부르지 않는다")
+        return 2
+    h = Herdr(a.session)
+    try:
+        return {"up": cmd_up, "track": cmd_track, "board": cmd_board}[a.cmd](h, a)
+    except HerdrError as e:
+        _warn(f"herdr 오류: {e}")
+        return 1
+
+
 if __name__ == "__main__":
-    pass
+    sys.exit(main(sys.argv[1:]))
