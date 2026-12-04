@@ -72,7 +72,8 @@
       "step": 10,
       "name": "review-fix-2",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 836b12c (RED 5개 실패, 통과 2개는 토큰 세기를 한 벌로 합칠 때 지킬 성질 확인용)"
     }
   ],
   "reviews": [
