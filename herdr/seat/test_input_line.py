@@ -103,6 +103,14 @@ class Given_시간_초과로_깨울_때(GuardTest):
         loop.once(B + 902)  # 초안이 그대로면 기록을 되풀이하지 않는다
         self.assertEqual(len(self.wake()), 1, self.wake())
 
+    def test_초안으로_미루면_머리줄에_보인다(self):  # Step 10(리뷰 2회차): 판정이 틀려 계속 미뤄도 사람이 알게
+        h, loop = self.loop_with(DRAFT)
+        self.assertIn("지휘 입력 중 · 깨우기 미룸", loop.once(B + 900))
+        self.assertIn("지휘 입력 중 · 깨우기 미룸", loop.once(B + 902))
+        h.screen = EMPTY
+        self.assertNotIn("지휘 입력 중", loop.once(B + 904))
+        self.assertEqual(h.prompts, ["[seat] timeout a-verify=idle/15m"])
+
     def test_초안이_사라지면_다음_바퀴에_넣는다(self):
         h, loop = self.loop_with(DRAFT)
         loop.once(B + 900)
