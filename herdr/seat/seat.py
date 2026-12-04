@@ -11,9 +11,11 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 import uuid
 from dataclasses import dataclass, field
@@ -353,7 +355,7 @@ def _pad(s: str, w: int) -> str:
 
 _ROLE_LABEL = {"verify": "검증", "impl": "구현"}
 # 트랙 칸 뒤 열 너비: 칸 · 상태 · 몇 분째 · 걸린 시간 · 출력
-_COLS = (4, 8, 9, 11, 6)
+_COLS = (4, 7, 7, 11, 5)
 _BLOCKED_MARK = "← 승인 창"
 
 
@@ -592,9 +594,174 @@ def cmd_track(h: Herdr, a) -> int:
     return 0
 
 
+def _projects_dir() -> str:
+    return os.environ.get("SEAT_CLAUDE_PROJECTS") or os.path.expanduser("~/.claude/projects")
+
+
+def _read_lines(path: str) -> List[str]:
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read().splitlines()
+    except OSError:
+        return []
+
+
+def _epoch_of(iso) -> Optional[float]:
+    try:
+        return datetime.fromisoformat(iso).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+class BoardLoop:
+    """상태판 한 바퀴: herdr 읽기 → 판정 → 알림 · 깨우기 · 기록 → 그리기."""
+
+    def __init__(self, h: Herdr, conductor: str, timeout_min: float):
+        self.h = h
+        self.conductor = conductor
+        self.timeout_min = timeout_min
+        self.board = Board(conductor, timeout_s=timeout_min * 60)
+        self.state = _state_dir()
+        self.ledger_path = os.path.join(self.state, "tracks.jsonl")
+        self.wake_path = os.path.join(self.state, "wake.jsonl")
+        self.notify_log = os.environ.get("SEAT_NOTIFY_LOG")
+        self._token_cache: Dict[str, tuple] = {}
+        self._procs: List[Tuple[str, subprocess.Popen]] = []
+
+    # ── 알림 ──
+    def _notify(self, title: str, body: str, warnings: List[str]) -> None:
+        if self.notify_log:
+            _append_jsonl(self.notify_log, {"at": _now_iso(), "title": title, "body": body})
+            return
+        try:
+            # 제목 · 본문은 스크립트 글에 끼우지 않고 인자로 넘긴다
+            self._procs.append(("osascript", subprocess.Popen(
+                ["osascript", "-e", "on run argv",
+                 "-e", "display notification (item 2 of argv) with title (item 1 of argv)",
+                 "-e", "end run", title, body],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)))
+            self._procs.append(("afplay", subprocess.Popen(
+                ["afplay", "/System/Library/Sounds/Glass.aiff"],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)))
+        except OSError as e:
+            warnings.append(f"알림 실패({e.__class__.__name__})")
+
+    def _reap(self, warnings: List[str]) -> None:
+        alive = []
+        for kind, p in self._procs:
+            rc = p.poll()
+            if rc is None:
+                alive.append((kind, p))
+            elif rc != 0 and kind == "osascript":
+                warnings.append(f"알림 실패(osascript {rc})")
+        self._procs = alive
+
+    # ── 토큰 ──
+    def _tokens(self, start: Optional[dict], day_start=None) -> tuple:
+        """(total, last_ts). 대화 기록이 없으면 (None, None). 크기 · 수정 시각이 같으면 다시 읽지 않는다."""
+        if not start or not start.get("session_id") or not start.get("cwd"):
+            return None, None
+        path = os.path.join(_projects_dir(), project_dir(start["cwd"]), f"{start['session_id']}.jsonl")
+        try:
+            st = os.stat(path)
+        except OSError:
+            return None, None
+        key = (st.st_size, st.st_mtime_ns, day_start)
+        cached = self._token_cache.get(path)
+        if cached and cached[0] == key:
+            return cached[1]
+        result = output_tokens(_read_lines(path), day_start=day_start)
+        self._token_cache[path] = (key, result)
+        return result
+
+    # ── 한 바퀴 ──
+    def once(self, now: float, width: int = 80) -> str:
+        warnings: List[str] = []
+        self._reap(warnings)
+        # 장부를 agent list보다 먼저 읽는다: 그 사이 track이 쓴 시작 줄을 「닫힘」으로 잘못 보지 않게
+        ledger = _read_lines(self.ledger_path)
+        try:
+            agents = self.h("agent", "list").get("agents", [])
+        except HerdrError:
+            return self._render(self._header(now, None, None, ["herdr 연결 안 됨"]), [], width)
+
+        tick = self.board.tick(agents, now)
+        for title, body in tick.notifications:
+            self._notify(title, body, warnings)
+
+        records = list(tick.records)
+        if tick.prompt_line:
+            try:
+                self.h("agent", "prompt", self.conductor, tick.prompt_line)
+                records += self.board.prompt_result(True, "", now)
+            except HerdrError as e:
+                records += self.board.prompt_result(False, e.code, now)
+        for rec in records:
+            _append_jsonl(self.wake_path, rec)
+
+        alive = {ag.get("name") for ag in agents}
+        for start in open_tracks(ledger):
+            if start.get("name") not in alive:
+                total, last_ts = self._tokens(start)
+                _append_jsonl(self.ledger_path, close_record(start, total or 0, last_ts, now))
+
+        starts = [r for r in _json_lines(ledger) if r.get("kind") == "start"]
+        latest = {}
+        for r in starts:
+            latest[r.get("name")] = r
+        rows = []
+        for row in tick.rows:
+            start = latest.get(row["name"])
+            started = _epoch_of(start.get("started_at")) if start else None
+            rows.append({
+                "track": row["name"] or row["pane_id"],
+                "role": start.get("role") if start else None,
+                "status": row["status"],
+                "minutes": row["minutes"],
+                "timed_out": row["timed_out"],
+                "elapsed": max(0.0, now - started) if started is not None else None,
+                "tokens": self._tokens(start)[0],
+            })
+        conductor_start = next((r for r in reversed(starts)
+                                if r.get("role") == "conductor" and r.get("name") == self.conductor), None)
+        today, _ = self._tokens(conductor_start, day_start=local_midnight(now))
+        return self._render(self._header(now, tick.conductor_status, today, warnings), rows, width)
+
+    @staticmethod
+    def _render(parts: List[str], rows: list, width: int) -> str:
+        """머리줄은 자르지 않고 「 · 」 단위로 칸 너비에 맞춰 여러 줄로 나눈다."""
+        head: List[str] = []
+        for part in parts:
+            if head and display_width(head[-1] + " · " + part) <= width:
+                head[-1] += " · " + part
+            else:
+                head.append(_fit(part, width))
+        body = render(head[0], rows, width).split("\n", 1)[1]
+        return "\n".join(head) + "\n" + body
+
+    def _header(self, now: float, conductor_status, today, warnings: List[str]) -> List[str]:
+        parts = [
+            "seat 상태판",
+            datetime.fromtimestamp(now).strftime("%H:%M:%S"),
+            f"시간 초과 {self.timeout_min:g}분",
+            f"지휘 {self.conductor} {conductor_status or '없음'}",
+            f"오늘 출력 {fmt_tokens(today)}",
+        ] + warnings
+        return parts
+
+
 def cmd_board(h: Herdr, a) -> int:
-    _warn("board는 아직 없다(Step 5)")
-    return 1
+    loop = BoardLoop(h, a.conductor, a.timeout_min)
+    try:
+        while True:
+            # 마지막 칸에 닿으면 접히는 터미널이 있어 한 칸 남긴다
+            width = max(20, shutil.get_terminal_size((81, 24)).columns - 1)
+            text = loop.once(time.time(), width)
+            sys.stdout.write("\x1b[H\x1b[2J" + text)
+            sys.stdout.flush()
+            time.sleep(a.interval)
+    except KeyboardInterrupt:
+        return 0
 
 
 def _parser() -> argparse.ArgumentParser:
