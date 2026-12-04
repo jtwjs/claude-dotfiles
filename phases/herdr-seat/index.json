@@ -85,9 +85,9 @@
     {
       "step": 12,
       "name": "review-fix-3",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 782d0c7 (RED 2개 실패)"
+      "summary": "테스트 782d0c7 · 구현 e3a3979 — agent list 결과에 agents가 없으면 꼴 검사(상태판 오류)로, 장부 그대로. _sgr_dim은 ;로만 나누고 콜론 묶음은 통째로 한 파라미터. 판정 둘 통과(verify test 108). 실측 아홉 장 판정 그대로 · 콜론 꼴(38:2::1:2:3;2 → 흐림 켬, 48:2:2:5:22;2;0 → 끔) · 2회차 재현 둘 다시 통과. 4회차 리뷰어 없이 확인(지휘 판정)"
     }
   ],
   "reviews": [
