@@ -134,5 +134,46 @@ class Given_시간_초과로_깨울_때(GuardTest):
         self.assertIn("지휘 입력 줄을 못 읽음", text)
 
 
+# ── Step 11: 색 코드 안의 숫자는 흐림이 아니다 (리뷰 2회차 · 2026-12-05 실측) ─────────
+# 실측 줄은 검증 세션이 진짜 Claude Code 2.1 haiku 칸(사용자 승인 4번째)에서 `agent read --format ansi`로 읽은 그대로다.
+
+REAL_RULE = "\x1b[0m\x1b[38;2;136;136;136m" + "─" * 60 + "\x1b[0m"  # 실측 가로줄(회색 24비트 글자색)
+REAL_SLASH = f"❯{NBSP}\x1b[0m\x1b[38;2;153;204;255m/model\x1b[0m"  # 실측: /model을 치고 보내지 않음
+REAL_ULTRATHINK = (f"❯{NBSP}\x1b[0m" + "".join(
+    f"\x1b[38;2;{c}m{ch}\x1b[0m" for c, ch in zip(
+        ["235;95;87", "245;139;87", "250;195;95", "145;200;130", "130;170;220",
+         "155;130;200", "200;130;180", "235;95;87", "245;139;87", "250;195;95"], "ultrathink")))  # 실측(뒤 글은 뺌)
+REAL_AFTER_RESPONSE = f"❯{NBSP}"  # 실측: 응답 뒤 idle, 2초 · 8초 뒤 모두 제안 글 없음
+
+
+def real_screen(*box_lines):
+    return "\n".join(list(HEAD) + [REAL_RULE] + list(box_lines) + [REAL_RULE] + list(STATUS)) + "\n"
+
+
+class Given_색이_입혀진_입력창(GuardTest):
+    def test_응답_뒤_빈_입력창은_비었다(self):
+        self.assertEqual(seat.input_state(real_screen(REAL_AFTER_RESPONSE)), "empty")
+
+    def test_실측_회색_가로줄_사이의_입력창도_판정한다(self):
+        self.assertEqual(seat.input_state(real_screen(DIM_HINT)), "empty")
+        self.assertEqual(seat.input_state(real_screen(f"❯{NBSP}초안 글 abc")), "draft")
+
+    def test_색_코드_안의_2는_흐림이_아니다(self):
+        for line in (REAL_SLASH,
+                     f"❯{NBSP}\x1b[38;5;2m/model\x1b[0m",  # 256색
+                     f"❯{NBSP}\x1b[48;2;55;55;55m글\x1b[0m"):  # 24비트 배경색
+            self.assertEqual(seat.input_state(real_screen(line)), "draft", repr(line))
+
+    def test_색으로_칠한_ultrathink만_있어도_초안이다(self):
+        self.assertEqual(seat.input_state(real_screen(REAL_ULTRATHINK)), "draft")
+
+    def test_콜론으로_쓴_색_코드도_흐림이_아니다(self):
+        for sgr in ("38:2::177:185:249", "38:2:177:185:249"):  # 색 공간 칸이 빈 꼴 · 없는 꼴
+            self.assertEqual(seat.input_state(real_screen(f"❯{NBSP}\x1b[{sgr}mx\x1b[0m")), "draft", sgr)
+
+    def test_색_코드_안의_0은_흐림을_끄지_않는다(self):
+        self.assertEqual(seat.input_state(real_screen(f"❯{NBSP}\x1b[2;38;2;100;0;0mTry \"edit\"\x1b[0m")), "empty")
+
+
 if __name__ == "__main__":
     unittest.main()
