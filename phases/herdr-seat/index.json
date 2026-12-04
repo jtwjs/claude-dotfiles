@@ -65,7 +65,8 @@
       "step": 9,
       "name": "conductor-draft",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 30aec11 (RED 단위 11개 · 통합 1개 실패, 기존 통합 25개는 입력 칸을 그리는 가짜 claude로도 통과)"
     }
   ]
 }
