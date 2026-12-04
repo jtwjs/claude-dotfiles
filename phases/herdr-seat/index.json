@@ -49,9 +49,10 @@
     {
       "step": 7,
       "name": "demo-measure",
-      "status": "pending",
+      "status": "completed",
       "tdd": false,
-      "kind": "measure"
+      "kind": "measure",
+      "summary": "이름 붙인 세션 seat-demo(레포 herdr 설정 + /bin/sh 비로그인 셸, 지휘는 가짜 · 트랙은 진짜 haiku로 넘기는 래퍼): `seat.py up --session seat-demo --timeout-min 2 -- --seat-fake-conductor` → rc 0. `seat.py track demo --role verify --session seat-demo --cwd <원격 없는 임시 레포> -- --model haiku` → rc 0, 4.0초, 신뢰 창 없이 idle(~/.claude.json 백업 1개 권한 600). `herdr pane read <상태판>` → 「demo-v… 검증 idle 0분」, 질문 창 프롬프트 뒤 3초 안에 「blocked … 189 ← 승인 창」. 2분 뒤 가짜 지휘 로그 「IN: [seat] timeout demo-verify=blocked/2m」 · wake.jsonl delivered 1줄. 상태판 CPU `ps -o time=` 0:00.10 → 0:01.28(10분 6초, herdr 자식 프로세스 제외), RSS 약 14MB. 스크린샷: screencapture 실패(화면 기록 권한 없음) → 글 증거로 대신. 기본 크기 Ghostty 창에 붙이면 상태판 칸 약 30칸으로 열이 잘림(👤). haiku 사용: 이 step 1회(설계 실측 포함 승인 3회 중 2회), 프롬프트 55,744 · 출력 189 토큰, 정가 환산 약 $0.0044~0.0068(Claude Max 구독 안). 기본 세션에 보낸 명령 0"
     }
   ]
 }
