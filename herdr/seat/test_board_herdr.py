@@ -170,6 +170,22 @@ class Given_트랙_상태가_바뀔_때(BoardTest):
         self.assertEqual([e["name"] for e in delivered[0]["entries"]], ["alpha-verify"])
         self.assertTrue([n for n in self.notes() if n["title"] == "시간 초과"], self.notes())
 
+    def test_다른_워크스페이스의_claude는_지휘를_깨우지_않는다(self):
+        other = self.s.herdr("workspace", "create", "--label", "other-project", "--cwd", str(self.s.work),
+                             "--no-focus")["result"]
+        op = other["root_pane"]["pane_id"]
+        self.s.herdr("pane", "run", op, "claude")  # 장부에 없는 claude(가짜) — 사용자가 다른 일로 띄운 칸
+        self.s.wait_for(lambda: [a for a in self.s.agents() if a.get("pane_id") == op], timeout=10)
+        self.up("--timeout-min", "0.05", *FAST)
+        self.track()
+        lines = self.s.wait_for(self.wake_lines, timeout=15)
+        self.assertTrue(lines, self.s.fake_lines())
+        time.sleep(2)
+        for line in self.wake_lines():
+            self.assertRegex(line, r"^IN: \[seat\] timeout alpha-verify=idle/\d+m$")
+        bodies = [n["body"] for n in self.notes()]
+        self.assertEqual([b for b in bodies if op in b], [], bodies)
+
     def test_working_시간_초과는_기록만_남는다(self):
         self.up("--timeout-min", "0.1", *FAST)
         pane = self.track()
