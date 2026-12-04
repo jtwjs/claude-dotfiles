@@ -42,6 +42,9 @@ cd ~/orca/claude-dotfiles && ./sync.sh --first
 | output style (`finn-brief` 등) | `claude/output-styles/` |
 | `npx skills`로 받은 스킬: find-skills 등 | `agents/skills/` |
 | MCP 서버 context7 | `claude/mcp-servers.json` |
+| herdr 설정(자체 알림 · 소리 끔) → `~/.config/herdr/config.toml` | `herdr/config.toml` |
+| Ghostty 설정(글꼴) → `~/.config/ghostty/config.ghostty` | `ghostty/config.ghostty` |
+| 지휘 자리 스크립트 `up` · `track` · `board` → `~/.config/herdr/seat/seat.py` | `herdr/seat/seat.py` |
 
 옮기지 않는 것: autoMode 규칙(회사 정보 포함), Orca 터미널 훅(Orca가 넣는다), aside-browser 스킬(Aside 앱 관리), 로그인·대화 기록·캐시, claude.ai 커넥터와 동기화 스킬(계정에 따라온다), 아래 키 3개.
 
@@ -69,6 +72,8 @@ cd ~/orca/claude-dotfiles && ./sync.sh --first
     예     → 멈춘다. git diff 확인 → commit·push → 다시 ./sync.sh
     아니오 → git pull → 이 맥에 적용 → Claude Code 재시작
 ```
+
+herdr · Ghostty 설정과 `seat.py`는 레포가 정본이라 레포에서 고치고 `./sync.sh`로 받는다(맥에서 고치면 다음 sync 때 diff로 묻는다). `claude/` · `agents/`와 방향이 반대다.
 
 `--first`는 내보내기를 건너뛰고 받기만 한다. 재시작 후 플러그인이 안 보이면 `/reload-plugins`, 설정 출처는 `/status`로 본다.
 
