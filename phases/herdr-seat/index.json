@@ -58,7 +58,8 @@
       "step": 8,
       "name": "review-fix",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 5ba34ee (RED 12개 실패 · 통합 1개 실패, 통과 4개는 이어 읽기로 바꿀 때 지킬 성질 확인용)"
     }
   ]
 }
