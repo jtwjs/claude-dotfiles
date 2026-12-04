@@ -141,7 +141,7 @@ wake.jsonl
 {"at":"…","kind":"delivered|deferred|failed|logged|skipped","entries":[{"name":"herdr-verify","state":"blocked","minutes":16}],"reason":"…"}
 ```
 
-- `kind` 뜻: delivered 넣음 · deferred 미룸(지휘 working · blocked) · failed 거부(`agent prompt` 오류 코드를 reason에) · logged 기록만(working 시간 초과) · skipped 지휘 칸 없음 (← 8. 상황별 동작)
+- `kind` 뜻: delivered 넣음 · deferred 미룸(지휘 working · blocked, 또는 reason `conductor typing` 입력창에 초안 · `conductor input unknown` 입력 줄을 못 읽음) · failed 거부(`agent prompt` 오류 코드를 reason에) · logged 기록만(working 시간 초과) · skipped 지휘 칸 없음 (← 8. 상황별 동작)
 - 같은 항목의 결과가 그대로면 다시 쓰지 않는다(2초마다 같은 미룸을 쓰지 않게) (← 검증 세션)
 - 닫힘: 장부에 시작 줄이 있고 합계 줄이 없는 트랙(role verify · impl)의 이름이 `agent list`에 없으면 합계 줄을 쓴다. `elapsed_s`는 시작 시각부터 대화 기록 마지막 응답 시각까지(응답이 없으면 지금까지) (← 8. 상황별 동작)
 
@@ -163,7 +163,8 @@ wake.jsonl
 3. `track`이 「트랙」 탭에 칸을 만들고 `agent start herdr-verify --kind claude --pane <id> -- --session-id <uuid> --model …`를 부른다. 준비되면 프롬프트를 넣고 장부에 시작 줄을 쓴다 (← 3. 전체 구조)
 4. 상태판이 2초 뒤 `agent list`에서 `herdr-verify`를 보고 줄을 그린다. 토큰은 `<대화 기록 폴더>/<cwd를 바꾼 이름>/<uuid>.jsonl`에서 센다 (← 4. 고른 안과 버린 안)
 5. 트랙이 질문 창을 띄운다 → herdr가 blocked로 본다 → 상태판이 새 blocked 구간을 보고 OS 알림 + 소리를 1번 낸다 (← 8. 상황별 동작)
-6. blocked 구간이 15분을 넘는다 → 시간 초과. 지휘 칸이 idle이면 `agent prompt conductor "[seat] timeout herdr-verify=blocked/15m"`를 넣고 OS 알림 + 소리를 낸다. 깨운 기록에 delivered 한 줄 (← 8. 상황별 동작)
+6. blocked 구간이 15분을 넘는다 → 시간 초과. OS 알림 + 소리를 낸다. 지휘 칸이 idle이면 먼저 `agent read conductor --source visible --format ansi`로 입력 줄을 읽고, 비었을 때만 `agent prompt conductor "[seat] timeout herdr-verify=blocked/15m"`를 넣는다. 깨운 기록에 delivered 한 줄. 초안이 있으면 넣지 않고 deferred(`conductor typing`) (← 8. 상황별 동작 · ADR-001 결정 6)
+   - 알림 · 깨우기 대상은 장부에 열린 트랙뿐이다. 장부에 없는 칸은 줄에만 보인다 (← 8. 상황별 동작)
 7. 지휘 칸이 working이었다면 deferred 한 줄을 쓰고 기다린다 → 지휘가 idle이 되면 그때 넣고 delivered 한 줄 (← 8. 상황별 동작)
 8. 트랙이 끝나 지휘가 칸을 닫는다 → 상태판이 이름이 사라진 것을 보고 장부에 합계 줄을 쓴다 (← 8. 상황별 동작)
 
