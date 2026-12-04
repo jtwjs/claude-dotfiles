@@ -71,9 +71,15 @@
     {
       "step": 10,
       "name": "review-fix-2",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 836b12c (RED 5개 실패, 통과 2개는 토큰 세기를 한 벌로 합칠 때 지킬 성질 확인용)"
+      "summary": "테스트 836b12c · 구현 0bd6b19 — 토큰 세기 한 벌(줄 해석 _response · 모음 _Tally를 output_tokens와 _Transcript가 같이 씀), 장부 못 읽는 바이트는 대체 글자, 꼴이 다른 agent 목록은 tick 전 「상태판 오류」, 초안으로 미루면 머리줄 「지휘 입력 중 · 깨우기 미룸」. 판정 둘 통과. 리뷰 재현: 장부 잘린 줄 → 알림 1 · 꼴이 다른 항목 섞임 → 알림 1. 토큰 규칙 변이 셋(id 없음 버림 · bool 허용 · 중복 id 더함) 모두 테스트가 잡음(전에는 둘 통과). 구현 선택: output_tokens도 응답별로 모은 뒤 자정 거르기(같은 id가 자정 앞뒤면 가장 늦은 시각)"
+    },
+    {
+      "step": 11,
+      "name": "input-color",
+      "status": "pending",
+      "tdd": true
     }
   ],
   "reviews": [
