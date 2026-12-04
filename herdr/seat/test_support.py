@@ -1,0 +1,229 @@
+"""통합 테스트 준비 — 이름 붙인 헤드리스 herdr 세션과 가짜 claude.
+
+- 세션마다 이름이 다르다(`seat-t<pid>-<n>`). 사용자 기본 세션에는 아무것도 보내지 않는다:
+  모든 herdr 호출에 `--session`을 붙이고, 부모 환경의 `HERDR_*`를 지운다(herdr 칸 안에서 테스트를 돌려도 안전).
+- 가짜 claude는 `cc`로 빌드한 이름 `claude`인 실행 파일이다. 뜨면 자기 칸을 idle로 알리고,
+  받은 인자와 표준 입력 줄을 `FAKE_CLAUDE_LOG`에 적는다. herdr가 칸의 앞 프로세스 이름으로 claude를 알아본다.
+- 세션 설정은 기본으로 `/bin/sh` 비로그인 셸(PATH를 지켜 가짜 claude가 먼저 잡힌다).
+- herdr · cc가 없으면 건너뛴다. 파이썬 3.9에서도 돈다.
+"""
+from __future__ import annotations
+
+import atexit
+import itertools
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+SEAT_PY = HERE / "seat.py"
+REPO_HERDR_CONFIG = REPO / "herdr" / "config.toml"
+HERDR = shutil.which("herdr")
+CC = shutil.which("cc")
+
+FAKE_CLAUDE_C = r"""
+#include <stdio.h>
+#include <stdlib.h>
+int main(int argc, char **argv) {
+  system("herdr pane report-agent \"$HERDR_PANE_ID\" --source fake --agent claude --state idle >/dev/null 2>&1");
+  const char *out = getenv("FAKE_CLAUDE_LOG");
+  FILE *f = fopen(out ? out : "/dev/null", "a");
+  for (int i = 0; i < argc; i++) { fputs(i ? argv[i] : "claude", f); fputc(i + 1 < argc ? ' ' : '\n', f); }
+  fflush(f);
+  char b[8192];
+  while (fgets(b, sizeof b, stdin)) { fputs("IN: ", f); fputs(b, f); fflush(f); }
+  return 0;
+}
+"""
+
+TEST_CONFIG = """[terminal]
+default_shell = "/bin/sh"
+shell_mode = "non_login"
+
+[ui.toast]
+delivery = "off"
+
+[ui.sound]
+enabled = false
+"""
+
+_counter = itertools.count(1)
+_fake_dir = None  # 프로세스마다 한 번 빌드
+
+
+def clean_env(extra=None) -> dict:
+    """부모 환경에서 HERDR_* · SEAT_*를 지운 사본."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("HERDR_", "SEAT_"))}
+    if extra:
+        env.update(extra)
+    return env
+
+
+def require_tools(test: unittest.TestCase) -> None:
+    if HERDR is None:
+        test.skipTest("herdr가 없다")
+    if CC is None:
+        test.skipTest("cc가 없다")
+
+
+def fake_claude_dir() -> Path:
+    global _fake_dir
+    if _fake_dir is None:
+        d = Path(tempfile.mkdtemp(prefix="seat-fake-")).resolve()
+        (d / "fake.c").write_text(FAKE_CLAUDE_C)
+        subprocess.run([CC, "-O0", "-o", str(d / "claude"), str(d / "fake.c")], check=True,
+                       capture_output=True)
+        _fake_dir = d
+        atexit.register(shutil.rmtree, str(d), True)
+    return _fake_dir
+
+
+def run_seat(args, env, timeout=120) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, str(SEAT_PY), *args], env=env, capture_output=True,
+                          text=True, timeout=timeout)
+
+
+def parse_json(text: str):
+    text = (text or "").strip()
+    if not text:
+        return None
+    try:
+        return json.loads(text)
+    except ValueError:
+        return None
+
+
+class HerdrSession:
+    """이름 붙인 헤드리스 herdr 세션 하나. 테스트가 끝나면(실패해도) 멈추고 지운다."""
+
+    def __init__(self, test: unittest.TestCase, config_path=None):
+        require_tools(test)
+        self.name = f"seat-t{os.getpid()}-{next(_counter)}"
+        self.tmp = Path(tempfile.mkdtemp(prefix="seat-test-")).resolve()
+        self.work = self.tmp / "work"
+        self.work.mkdir()
+        self.state = self.tmp / "state"
+        self.claude_json = self.tmp / "claude.json"
+        self.projects = self.tmp / "projects"
+        self.notify_log = self.tmp / "notify.jsonl"
+        self.fake_log = self.tmp / "fake.log"
+        if config_path is None:
+            config_path = self.tmp / "config.toml"
+            config_path.write_text(TEST_CONFIG)
+        self.seat_env = {
+            "SEAT_STATE_DIR": str(self.state),
+            "SEAT_CLAUDE_JSON": str(self.claude_json),
+            "SEAT_CLAUDE_PROJECTS": str(self.projects),
+            "SEAT_NOTIFY_LOG": str(self.notify_log),
+        }
+        server_env = clean_env(dict(self.seat_env, HERDR_CONFIG_PATH=str(config_path),
+                                    PATH=f"{fake_claude_dir()}:{os.environ.get('PATH', '')}",
+                                    FAKE_CLAUDE_LOG=str(self.fake_log)))
+        self._server_log = open(self.tmp / "server.log", "wb")
+        self.proc = subprocess.Popen([HERDR, "--session", self.name, "server"], cwd=str(self.work),
+                                     env=server_env, stdin=subprocess.DEVNULL, stdout=self._server_log,
+                                     stderr=subprocess.STDOUT, start_new_session=True)
+        test.addCleanup(self.close)
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            if self._running():
+                return
+            time.sleep(0.2)
+        raise AssertionError(f"herdr 세션 {self.name}이 20초 안에 뜨지 않았다")
+
+    # ── herdr ───────────────────────────────────────────────
+    def _running(self) -> bool:
+        r = subprocess.run([HERDR, "session", "list", "--json"], env=clean_env(), capture_output=True, text=True)
+        data = parse_json(r.stdout) or {}
+        return any(s.get("name") == self.name and s.get("running") for s in data.get("sessions", []))
+
+    def herdr(self, *args, check=True):
+        r = subprocess.run([HERDR, "--session", self.name, *args], env=clean_env(), capture_output=True,
+                           text=True, timeout=60)
+        data = parse_json(r.stdout) or parse_json(r.stderr)
+        if check and (r.returncode != 0 or not isinstance(data, dict) or "result" not in data):
+            raise AssertionError(f"herdr {' '.join(args)} 실패: rc={r.returncode} {r.stdout} {r.stderr}")
+        return data
+
+    def workspaces(self) -> list:
+        return self.herdr("workspace", "list")["result"]["workspaces"]
+
+    def seat_workspace(self):
+        return next((w["workspace_id"] for w in self.workspaces() if w.get("label") == "seat"), None)
+
+    def tabs(self) -> list:
+        ws = self.seat_workspace()
+        return self.herdr("tab", "list", "--workspace", ws)["result"]["tabs"] if ws else []
+
+    def tab_id(self, label):
+        return next((t["tab_id"] for t in self.tabs() if t.get("label") == label), None)
+
+    def panes(self) -> list:
+        ws = self.seat_workspace()
+        return self.herdr("pane", "list", "--workspace", ws)["result"]["panes"] if ws else []
+
+    def panes_in(self, label) -> list:
+        tid = self.tab_id(label)
+        return [p for p in self.panes() if p.get("tab_id") == tid]
+
+    def agents(self) -> list:
+        return self.herdr("agent", "list")["result"]["agents"]
+
+    def agent(self, name):
+        return next((a for a in self.agents() if a.get("name") == name), None)
+
+    def report(self, pane_id: str, state: str) -> None:
+        self.herdr("pane", "report-agent", pane_id, "--source", "fake", "--agent", "claude", "--state", state)
+
+    def read_pane(self, pane_id: str, lines: int = 40) -> str:
+        r = subprocess.run([HERDR, "--session", self.name, "pane", "read", pane_id, "--source", "visible",
+                            "--lines", str(lines)], env=clean_env(), capture_output=True, text=True, timeout=30)
+        data = parse_json(r.stdout)
+        if isinstance(data, dict):  # JSON으로 오면 안의 글을 꺼낸다
+            res = data.get("result", data)
+            return json.dumps(res, ensure_ascii=False) if not isinstance(res, str) else res
+        return r.stdout
+
+    # ── seat.py ─────────────────────────────────────────────
+    def seat(self, sub: str, *rest, extra_env=None, timeout=120) -> subprocess.CompletedProcess:
+        env = clean_env(dict(self.seat_env, **(extra_env or {})))
+        return run_seat([sub, "--session", self.name, *rest], env=env, timeout=timeout)
+
+    def ledger(self) -> list:
+        p = self.state / "tracks.jsonl"
+        return [json.loads(l) for l in p.read_text(encoding="utf-8").splitlines() if l.strip()] if p.exists() else []
+
+    def fake_lines(self) -> list:
+        return self.fake_log.read_text(encoding="utf-8").splitlines() if self.fake_log.exists() else []
+
+    def wait_for(self, fn, timeout=10.0, interval=0.2):
+        """fn()이 참을 돌려줄 때까지 기다려 그 값을 돌려준다. 시간이 다 되면 마지막 값을 돌려준다."""
+        deadline = time.time() + timeout
+        value = fn()
+        while not value and time.time() < deadline:
+            time.sleep(interval)
+            value = fn()
+        return value
+
+    # ── 정리 ────────────────────────────────────────────────
+    def close(self) -> None:
+        subprocess.run([HERDR, "session", "stop", self.name, "--json"], env=clean_env(), capture_output=True)
+        try:
+            self.proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(self.proc.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            self.proc.wait(timeout=5)
+        subprocess.run([HERDR, "session", "delete", self.name, "--json"], env=clean_env(), capture_output=True)
+        self._server_log.close()
+        shutil.rmtree(self.tmp, ignore_errors=True)
