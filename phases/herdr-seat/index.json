@@ -29,7 +29,8 @@
       "step": 4,
       "name": "seat-up-track",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 690bcd4"
     },
     {
       "step": 5,
