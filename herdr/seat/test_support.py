@@ -32,14 +32,22 @@ CC = shutil.which("cc")
 FAKE_CLAUDE_C = r"""
 #include <stdio.h>
 #include <stdlib.h>
+/* Claude Code 입력 칸 흉내: 가로줄 + "❯ " + 흐린 안내 문구(빈 입력창). 친 글은 터미널 메아리로 그 뒤에 보인다 */
+static void box(void) {
+  fputs("\n", stdout);
+  for (int i = 0; i < 20; i++) fputs("\xe2\x94\x80", stdout);
+  fputs("\n\xe2\x9d\xaf\xc2\xa0\x1b[2mTry \"edit <filepath> to...\"\x1b[0m", stdout);
+  fflush(stdout);
+}
 int main(int argc, char **argv) {
   system("herdr pane report-agent \"$HERDR_PANE_ID\" --source fake --agent claude --state idle >/dev/null 2>&1");
   const char *out = getenv("FAKE_CLAUDE_LOG");
   FILE *f = fopen(out ? out : "/dev/null", "a");
   for (int i = 0; i < argc; i++) { fputs(i ? argv[i] : "claude", f); fputc(i + 1 < argc ? ' ' : '\n', f); }
   fflush(f);
+  box();
   char b[8192];
-  while (fgets(b, sizeof b, stdin)) { fputs("IN: ", f); fputs(b, f); fflush(f); }
+  while (fgets(b, sizeof b, stdin)) { fputs("IN: ", f); fputs(b, f); fflush(f); box(); }
   return 0;
 }
 """
