@@ -7,9 +7,9 @@
     {
       "step": 1,
       "name": "config-files",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 3cf4c7d"
+      "summary": "테스트 3cf4c7d · 구현 81ccfc5 — herdr 설정(onboarding · 자체 알림 · 소리 끔)과 Ghostty 글꼴 두 줄, 판정 둘 통과(파이썬 3.9.6 포함)"
     },
     {
       "step": 2,
