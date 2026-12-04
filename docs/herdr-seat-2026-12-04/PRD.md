@@ -88,7 +88,8 @@ flowchart TD
 - `seat` 스크립트: `up` · `track` · `board` (← 6. 목표와 비목표)
 - `sync.sh`가 새 폴더를 `~/.config/herdr/` · `~/.config/ghostty/`에 깐다(받기만). herdr 실행 중 파일은 건드리지 않는다 (← 6. 목표와 비목표)
 - `README.md` 범위 표에 세 줄 (← 6. 목표와 비목표)
-- `.claude/harness.json` verify에 새 파이썬 파싱 · `unittest` (← 4. 고른 안과 버린 안)
+- `.claude/harness.json` verify에 새 파이썬 파싱 · `unittest`, `CLAUDE.md` 「검증」 절에 test 한 줄 (← 4. 고른 안과 버린 안)
+- phase 하나(`phases/herdr-seat/`), 나눔 모드(검증 세션이 테스트 · 판정, 구현 세션이 구현) (← 검증 세션)
 - 이름 붙인 세션에서 끝까지 시연 (← 6. 목표와 비목표)
 
 하지 않을 것
@@ -118,7 +119,7 @@ flowchart TD
 - herdr 0.9.5 · Ghostty 1.4.0 · macOS · 이 레포의 `sync.sh` (← 우리 칸)
 - 전역 설정(`~/.claude/settings.json` · herdr Claude 연동 설치 · Orca 설정)은 바꾸지 않는다. 예외 하나: `seat track`이 `~/.claude.json`에 띄울 폴더의 신뢰 값 한 칸을 적는다 (← 우리 칸)
 - 사용자가 쓰는 herdr 기본 세션에는 상태를 바꾸는 명령을 보내지 않는다. 시험은 이름 붙인 별도 세션에서만 한다 (← 우리 칸)
-- 바꿀 파일: 새 최상위 폴더 · `sync.sh` · `.gitignore` · `README.md` 범위 표 · `.claude/harness.json` verify. `claude/` 아래 기존 파일은 바꾸지 않는다 (← 우리 칸)
+- 바꿀 파일: 새 최상위 폴더 · `sync.sh` · `.gitignore` · `README.md` 범위 표 · `.claude/harness.json` verify · `CLAUDE.md` 「검증」 절 한 줄. `claude/` 아래 기존 파일은 바꾸지 않는다 (← 우리 칸)
 
 ## 가정
 
@@ -176,4 +177,4 @@ flowchart TD
 
 ## 남은 ⚠️
 
-- `.claude/harness.json`에 test를 넣으면 `CLAUDE.md` 「검증」 절에도 test 한 줄이 있어야 harness-doctor 검사 1(verify drift)이 조용하다. `CLAUDE.md`는 지시문 「바꿀 파일」 밖이다 — 설계서 「9」의 8번으로 지휘에 물음 (← 검증 세션)
+- `CLAUDE.md` 「검증」 절 test 한 줄 → 결정: A 넣는다(지휘 2026-12-04, harness.json verify와 맞춤). 규칙 문서 diff가 생겨 직접 머지하지 않고 머지 질문 재료를 지휘에 보고한다 (← 9. 열린 질문과 누가 정하나)

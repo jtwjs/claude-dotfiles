@@ -9,6 +9,9 @@
 !/CLAUDE.md
 !/.claude/
 !/docs/
+!/phases/
+!/herdr/
+!/ghostty/
 .DS_Store
 *.bak
 .pending/

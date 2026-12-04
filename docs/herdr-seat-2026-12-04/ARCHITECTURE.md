@@ -74,7 +74,7 @@ flowchart LR
 | 대화 기록 읽은 자리 · 응답 id 집합 · 합계 | 상태판 메모리(파일 크기 · 수정 시각이 바뀔 때만 이어 읽기) | 읽을 때마다 | 검증 세션 |
 | 장부 | `tracks.jsonl` | 띄울 때 시작 줄, 닫힐 때 합계 줄 | 4. 고른 안과 버린 안 |
 | 깨운 기록 | `wake.jsonl` | 시간 초과 판정마다 결과가 바뀔 때 한 줄 | 4. 고른 안과 버린 안 |
-| 신뢰 값 백업 | `~/.local/state/herdr-seat/backup/` | 신뢰 값을 실제로 쓰기 직전. 보관 개수는 설계서 「9」의 9번 | 검증 세션 |
+| 신뢰 값 백업 | `~/.local/state/herdr-seat/backup/claude.json.<시각>`, 권한 600 | 신뢰 값을 실제로 쓰기 직전. 최근 5개만 남기고 6번째부터 가장 오래된 것을 지운다 | 9. 열린 질문과 누가 정하나 |
 
 ## 불변 규칙
 
@@ -94,25 +94,28 @@ flowchart LR
 | `herdr/config.toml` (새) | `onboarding = false` · `[ui.toast] delivery = "off"` · `[ui.sound] enabled = false` | 6. 목표와 비목표 |
 | `ghostty/config.ghostty` (새) | 지금 `~/.config/ghostty/config.ghostty` 내용(글꼴 두 줄 + 주석) + 레포가 정본이라는 머리 주석 | 6. 목표와 비목표 |
 | `herdr/seat/seat.py` (새) | 하위 명령 `up` · `track` · `board`, 셸, 코어. 실행 권한 | 4. 고른 안과 버린 안 |
-| `herdr/seat/test_seat.py` (새) | 코어 단위 테스트(표준 `unittest`) | 검증 세션 |
-| `herdr/seat/test_seat_herdr.py` (새) | 이름 붙인 헤드리스 herdr 세션에서 도는 통합 테스트 | 검증 세션 |
+| `herdr/seat/test_config.py` (새) | 설정 파일 내용 테스트 | 검증 세션 |
+| `herdr/seat/test_core_status.py` · `test_core_data.py` (새) | 코어 단위 테스트(표준 `unittest`) | 검증 세션 |
+| `herdr/seat/test_up_track_herdr.py` · `test_board_herdr.py` (새) | 이름 붙인 헤드리스 herdr 세션에서 도는 통합 테스트 | 검증 세션 |
+| `herdr/seat/test_support.py` (새) | 통합 테스트 준비(세션 띄우기 · 가짜 claude 빌드). 이름이 `test_`로 시작해 테스트 무변경 판정이 지킨다 | 검증 세션 |
 | `sync.sh` | 받기 단계에 세 파일 비교(다르면 diff 앞부분 + 확인 목록) · 백업 · 복사 · `seat.py` 실행 권한 | 4. 고른 안과 버린 안 |
 | `.gitignore` | `!/herdr/` · `!/ghostty/` · `!/docs/` · `!/phases/` | 우리 칸 |
 | `README.md` | 「무엇이 들었나」 표에 세 줄, 「어떻게 도나」에 「herdr · Ghostty는 레포에서 고친다」 한 줄 | 6. 목표와 비목표 |
 | `.claude/harness.json` | lint에 `herdr/seat/*.py` 파싱, test에 `python3 -m unittest discover -s herdr/seat -p "test_*.py"` | 4. 고른 안과 버린 안 |
+| `CLAUDE.md` | 「검증」 절에 test 한 줄(harness.json과 맞춤) | 9. 열린 질문과 누가 정하나 |
 
 `seat.py` 명령 꼴
 
 ```
-seat.py up    [--session NAME] [--cwd DIR] [--conductor NAME] [--timeout-min N] [-- <지휘 claude 인자>]
+seat.py up    [--session NAME] [--cwd DIR] [--conductor NAME] [--timeout-min N] [--interval S] [-- <지휘 claude 인자>]
 seat.py track TRACK --role verify|impl [--session NAME] [--cwd DIR] [--prompt TEXT] [-- <트랙 claude 인자>]
 seat.py board [--session NAME] [--conductor NAME] [--timeout-min N] [--interval S]
 ```
 
-- 기본값: `--conductor conductor` · `--timeout-min 15` · `--interval 2` · `--cwd` 부른 곳 (← 검증 세션)
+- 기본값: `--conductor conductor` · `--timeout-min 15` · `--interval 2` · `--cwd` 부른 곳. `up`은 `--conductor` · `--timeout-min` · `--interval`을 상태판에 그대로 넘긴다 (← 검증 세션)
 - 워크스페이스 이름은 `seat`, 탭 이름은 `지휘` · `트랙` · `뒤`다. `up`은 `seat` 워크스페이스가 이미 있으면 종료 코드 2 (← 검증 세션)
 - `track`의 에이전트 이름은 `<TRACK>-<role>`이고 `[a-z][a-z0-9_-]{0,31}`에 맞아야 한다. 같은 이름이 살아 있으면 종료 코드 2 (← 8. 상황별 동작)
-- `track`은 그 탭의 칸이 빈 셸 하나뿐이면 그 칸을 쓰고, 아니면 그 탭의 마지막 칸을 나눈다(칸 수가 홀수면 오른쪽, 짝수면 아래) (← 검증 세션)
+- `track`은 늘 그 탭의 마지막 칸을 나눠 새 칸을 만든다(칸 수가 홀수면 오른쪽, 짝수면 아래). 탭을 만들 때 생긴 빈 셸 칸은 그대로 둔다 — 그 칸을 다시 쓰려면 폴더를 옮겨야 해서다 (← 검증 세션)
 - `track`과 `up`은 `--session-id <새 uuid>`를 claude 인자 앞에 붙이고, 장부에 시작 줄을 쓴다. `--prompt`가 있으면 칸이 준비된 뒤 `agent prompt`로 넣는다 (← 4. 고른 안과 버린 안)
 - `up`은 지휘 폴더의 신뢰 값을 미리 쓰지 않는다. 승인된 예외는 `track` 하나다 (← 검증 세션)
 
@@ -188,3 +191,5 @@ wake.jsonl
 - herdr 소리 끔. 주체: 사용자 결정에서 따라옴 (← 4. 고른 안과 버린 안)
 - verify에 새 파이썬 파싱 · `unittest`. 주체: 지휘(2026-12-04) (← 4. 고른 안과 버린 안)
 - 종료 코드 0~4 · 테스트용 환경 변수 · 칸 나누기 규칙 · `up`은 신뢰 값을 안 씀. 주체: 트랙(하네스 레포 ADR-026) (← 검증 세션)
+- 지휘가 「쉼」이면 넣는다: herdr 상태 idle 또는 done. done은 턴이 끝났는데 사람이 아직 안 본 상태라, idle만 보면 사람이 지휘 탭을 안 볼 때 영영 넣지 못한다. working · blocked · unknown이면 미룬다. 주체: 트랙(하네스 레포 ADR-026) (← 검증 세션)
+- 파이썬 3.9에서도 돈다(새 맥의 Xcode 명령줄 도구 파이썬). 주체: 트랙 (← 검증 세션)
