@@ -197,35 +197,67 @@ def _utc_epoch(ts) -> Optional[float]:
     return dt.timestamp()
 
 
+def _response(line) -> Optional[Tuple[Optional[str], int, Optional[float]]]:
+    """대화 기록 한 줄 → (응답 id 또는 None, 출력 토큰, 시각 epoch 초). 응답 줄이 아니면 None.
+
+    토큰 세기 규칙은 여기 한 곳이다: assistant 줄 · usage.output_tokens가 bool이 아닌 int.
+    응답 id가 문자열이 아니면(없음 · 정수 등) id 없는 응답으로 본다.
+    """
+    try:
+        obj = json.loads(line)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(obj, dict) or obj.get("type") != "assistant":
+        return None
+    msg = obj.get("message")
+    if not isinstance(msg, dict) or not isinstance(msg.get("usage"), dict):
+        return None
+    out = msg["usage"].get("output_tokens")
+    if not isinstance(out, int) or isinstance(out, bool):
+        return None
+    mid = msg.get("id")
+    return (mid if isinstance(mid, str) else None), out, _utc_epoch(obj.get("timestamp"))
+
+
+class _Tally:
+    """응답별 출력 토큰 모음. 같은 문자열 id는 가장 큰 값 하나, id 없는 응답은 줄마다 센다."""
+
+    def __init__(self):
+        self.by_id: Dict[str, Tuple[int, Optional[float]]] = {}
+        self.no_id: List[Tuple[int, Optional[float]]] = []
+
+    def add(self, line) -> None:
+        r = _response(line)
+        if r is None:
+            return
+        mid, out, ts = r
+        if mid is None:
+            self.no_id.append((out, ts))
+            return
+        prev = self.by_id.get(mid)
+        if prev is None:
+            self.by_id[mid] = (out, ts)
+        else:
+            self.by_id[mid] = (max(prev[0], out), max([t for t in (prev[1], ts) if t is not None], default=None))
+
+    def totals(self, day_start=None) -> tuple:
+        """(합계, 마지막 응답 시각). day_start가 있으면 그 시각 이후 응답만."""
+        total, last = 0, None
+        for out, ts in list(self.by_id.values()) + self.no_id:
+            if day_start is not None and (ts is None or ts < day_start):
+                continue
+            total += out
+            if ts is not None and (last is None or ts > last):
+                last = ts
+        return total, last
+
+
 def output_tokens(lines, day_start=None) -> tuple:
     """대화 기록 줄에서 응답 출력 토큰 합계와 마지막 응답 시각(epoch 초)."""
-    by_id: Dict[str, int] = {}
-    total_no_id = 0
-    last_ts: Optional[float] = None
+    tally = _Tally()
     for line in lines:
-        try:
-            obj = json.loads(line)
-        except (ValueError, TypeError):
-            continue
-        if not isinstance(obj, dict) or obj.get("type") != "assistant":
-            continue
-        msg = obj.get("message")
-        if not isinstance(msg, dict) or not isinstance(msg.get("usage"), dict):
-            continue
-        out = msg["usage"].get("output_tokens")
-        if not isinstance(out, int) or isinstance(out, bool):
-            continue
-        ts = _utc_epoch(obj.get("timestamp"))
-        if day_start is not None and (ts is None or ts < day_start):
-            continue
-        mid = msg.get("id")
-        if mid is None:
-            total_no_id += out
-        else:
-            by_id[mid] = max(by_id.get(mid, 0), out)
-        if ts is not None and (last_ts is None or ts > last_ts):
-            last_ts = ts
-    return total_no_id + sum(by_id.values()), last_ts
+        tally.add(line)
+    return tally.totals(day_start)
 
 
 def local_midnight(now: float) -> float:
@@ -702,7 +734,8 @@ def _projects_dir() -> str:
 
 def _read_lines(path: str) -> List[str]:
     try:
-        with open(path, encoding="utf-8") as f:
+        # 못 읽는 바이트는 대체 글자로: 그 줄만 JSON이 아니게 되어 건너뛰고 다른 줄은 그대로 쓴다
+        with open(path, encoding="utf-8", errors="replace") as f:
             return f.read().splitlines()
     except OSError:
         return []
@@ -715,13 +748,12 @@ def _epoch_of(iso) -> Optional[float]:
         return None
 
 
-class _Transcript:
-    """대화 기록 하나의 이어 읽기 상태: 읽은 바이트 위치 · 응답 id별 (출력 토큰, 시각)."""
+class _Transcript(_Tally):
+    """대화 기록 하나의 이어 읽기 상태: 읽은 바이트 위치 + 응답 모음(_Tally와 같은 규칙)."""
 
     def __init__(self):
+        super().__init__()
         self.pos = 0
-        self.by_id: Dict[str, Tuple[int, Optional[float]]] = {}
-        self.no_id: List[Tuple[int, Optional[float]]] = []
 
     def feed(self, path: str) -> None:
         size = os.path.getsize(path)
@@ -738,37 +770,9 @@ class _Transcript:
         self.pos += end + 1
         for raw in chunk[:end].split(b"\n"):
             try:
-                obj = json.loads(raw.decode("utf-8"))
-            except (UnicodeDecodeError, ValueError):
+                self.add(raw.decode("utf-8"))
+            except UnicodeDecodeError:
                 continue
-            if not isinstance(obj, dict) or obj.get("type") != "assistant":
-                continue
-            msg = obj.get("message")
-            if not isinstance(msg, dict) or not isinstance(msg.get("usage"), dict):
-                continue
-            out = msg["usage"].get("output_tokens")
-            if not isinstance(out, int) or isinstance(out, bool):
-                continue
-            ts = _utc_epoch(obj.get("timestamp"))
-            mid = msg.get("id")
-            if not isinstance(mid, str):
-                self.no_id.append((out, ts))
-                continue
-            prev = self.by_id.get(mid)
-            if prev is None:
-                self.by_id[mid] = (out, ts)
-            else:  # 같은 응답 id는 가장 큰 값 하나로 센다
-                self.by_id[mid] = (max(prev[0], out), max([t for t in (prev[1], ts) if t is not None], default=None))
-
-    def totals(self, day_start=None) -> tuple:
-        total, last = 0, None
-        for out, ts in list(self.by_id.values()) + self.no_id:
-            if day_start is not None and (ts is None or ts < day_start):
-                continue
-            total += out
-            if ts is not None and (last is None or ts > last):
-                last = ts
-        return total, last
 
 
 class BoardLoop:
@@ -846,6 +850,9 @@ class BoardLoop:
         except HerdrError:
             return self._render(self._header(now, None, None, ["herdr 연결 안 됨"]), [], width)
 
+        if not isinstance(agents, list) or not all(isinstance(ag, dict) for ag in agents):
+            # 꼴이 다른 바퀴는 판정하지 않는다: tick 중간 예외로 구간 표시만 찍히고 알림이 빠지는 일을 막는다
+            raise ValueError("agent list 꼴이 다르다")
         opened = open_tracks(ledger)
         tick = self.board.tick(agents, now, tracks={t.get("name") for t in opened})
         for title, body in tick.notifications:
@@ -860,6 +867,7 @@ class BoardLoop:
             except HerdrError:
                 state = "unknown"
             if state == "draft":
+                warnings.append("지휘 입력 중 · 깨우기 미룸")
                 records += self.board.prompt_deferred("conductor typing", now)
             elif state != "empty":
                 warnings.append("지휘 입력 줄을 못 읽음")
