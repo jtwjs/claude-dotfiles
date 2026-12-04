@@ -15,6 +15,7 @@
 ## 검증
 
 - lint: bash 문법(`bash -n`) · 파이썬 파싱 · JSON(`jq empty`) 검사
+- test: `herdr/seat` 테스트(`unittest`). 통합 테스트는 herdr · cc가 없으면 건너뛴다
 
 > 정본은 [.claude/harness.json](.claude/harness.json)의 `verify`다. 여기와 어긋나면 `harness-doctor` 검사 1이 잡는다.
 
