@@ -432,7 +432,7 @@ _RULE_RE = re.compile(r"─{3,}")
 
 def _sgr_dim(params: str, dim: bool) -> bool:
     """SGR 파라미터를 읽어 흐림 여부를 돌려준다. 색 지정(38 · 48 · 58) 안의 숫자는 흐림 판정에 쓰지 않는다."""
-    parts = [p.split(":", 1)[0] for p in params.split(";")]  # : 묶음은 첫 숫자만
+    parts = params.split(";")  # : 가 든 파라미터(콜론 묶음)는 통째로 하나 — 흐림도 끔도 아니고 뒤를 건너뛰지도 않는다
     i = 0
     while i < len(parts):
         p = parts[i]
@@ -859,7 +859,9 @@ class BoardLoop:
         # 장부를 agent list보다 먼저 읽는다: 그 사이 track이 쓴 시작 줄을 「닫힘」으로 잘못 보지 않게
         ledger = _read_lines(self.ledger_path)
         try:
-            agents = self.h("agent", "list").get("agents", [])
+            listed = self.h("agent", "list")
+            # 기본값 없이 읽는다: agents가 없으면 아래 꼴 검사에 걸려 그 바퀴는 판정 · 장부 닫기를 하지 않는다
+            agents = listed.get("agents") if isinstance(listed, dict) else None
         except HerdrError:
             return self._render(self._header(now, None, None, ["herdr 연결 안 됨"]), [], width)
 
