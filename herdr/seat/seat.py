@@ -153,6 +153,12 @@ class Board:
             t.records += self._write_once(now, "deferred", entries, f"conductor {conductor_status}")
         return t
 
+    def prompt_deferred(self, reason: str, now: float) -> list:
+        """직전 tick의 prompt_line을 넣지 않고 미룬다. 항목은 남기고 같은 이유가 이어지면 한 번만 쓴다."""
+        entries = self._prompt_entries
+        self._prompt_entries = []
+        return self._write_once(now, "deferred", entries, reason)
+
     def prompt_result(self, ok: bool, reason: str, now: float) -> list:
         entries = self._prompt_entries
         if ok:
@@ -386,6 +392,59 @@ def render(header: str, rows: list, width: int = 80) -> str:
     return "\n".join(lines) + "\n"
 
 
+# ---- 지휘 입력 줄 판정 (입출력 없음) ----
+
+_ESC_RE = re.compile(r"\x1b(?:\[([0-9;:?]*)([@-~])|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
+_RULE_RE = re.compile(r"─{3,}")
+
+
+def _cells(raw: str, dim: bool) -> Tuple[List[Tuple[str, bool]], bool]:
+    """한 줄의 보이는 글자와 흐림 여부. SGR 2로 흐림을 켜고 0 · 22(또는 빈 SGR)로 끈다."""
+    out: List[Tuple[str, bool]] = []
+    pos = 0
+    for m in _ESC_RE.finditer(raw):
+        out += [(c, dim) for c in raw[pos:m.start()] if c != "\r"]
+        pos = m.end()
+        if m.group(2) == "m":
+            for p in (m.group(1) or "0").replace(":", ";").split(";"):
+                if p in ("", "0", "22"):
+                    dim = False
+                elif p == "2":
+                    dim = True
+    out += [(c, dim) for c in raw[pos:] if c != "\r"]
+    return out, dim
+
+
+def input_state(screen: str) -> str:
+    """Claude 화면 글(ANSI)에서 입력창 상태: "empty" · "draft" · "unknown"."""
+    raws = screen.split("\n")
+    plains = [_ESC_RE.sub("", r).replace("\r", "") for r in raws]
+    is_rule = [bool(_RULE_RE.fullmatch(p.strip())) for p in plains]
+    found = None
+    for i, p in enumerate(plains):
+        if not p.lstrip().startswith("❯"):
+            continue
+        above = next((j for j in range(i - 1, -1, -1) if plains[j].strip()), None)
+        if above is not None and is_rule[above]:
+            found = i
+    if found is None:
+        return "unknown"
+    dim = False
+    for k in range(found, len(raws)):
+        if k > found and is_rule[k]:
+            break
+        cells, dim = _cells(raws[k], dim)
+        if k == found:  # ❯와 바로 뒤 공백 하나 다음부터
+            while cells and cells[0][0].isspace():
+                cells.pop(0)
+            cells = cells[1:]
+            if cells and cells[0][0].isspace():
+                cells = cells[1:]
+        if any(not d and not c.isspace() for c, d in cells):
+            return "draft"
+    return "empty"
+
+
 # ---- 셸: herdr · 파일 · 시계 (여기부터 입출력이 있다) ----
 
 SEAT_LABEL = "seat"
@@ -407,12 +466,27 @@ class Herdr:
         self.session = session
         self.timeout_s = timeout_s
 
-    def __call__(self, *args: str) -> Any:
+    def _run(self, args) -> subprocess.CompletedProcess:
         cmd = ["herdr"] + (["--session", self.session] if self.session else []) + list(args)
         try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=self.timeout_s)
+            return subprocess.run(cmd, capture_output=True, text=True, timeout=self.timeout_s)
         except subprocess.TimeoutExpired:
             raise HerdrError("timeout", f"herdr {' '.join(args[:2])}가 {self.timeout_s:g}초 안에 끝나지 않았다")
+
+    def text(self, *args: str) -> str:
+        """결과가 JSON이 아닌 명령(pane read · agent read): 성공하면 stdout 그대로."""
+        r = self._run(args)
+        if r.returncode == 0:
+            return r.stdout
+        try:
+            err = json.loads(r.stdout or r.stderr).get("error") or {}
+            code = str(err.get("code"))
+        except (ValueError, AttributeError):
+            code = "herdr_failed"
+        raise HerdrError(code, (r.stderr or r.stdout).strip()[:300])
+
+    def __call__(self, *args: str) -> Any:
+        r = self._run(args)
         data = None
         for text in (r.stdout, r.stderr):
             try:
@@ -779,11 +853,23 @@ class BoardLoop:
 
         records = list(tick.records)
         if tick.prompt_line:
+            # 넣기 전에 지휘 입력 줄을 본다: 초안이 있으면 agent prompt가 초안 뒤에 붙여 Enter까지 보낸다
             try:
-                self.h("agent", "prompt", self.conductor, tick.prompt_line)
-                records += self.board.prompt_result(True, "", now)
-            except HerdrError as e:
-                records += self.board.prompt_result(False, e.code, now)
+                state = input_state(self.h.text("agent", "read", self.conductor, "--source", "visible",
+                                                "--format", "ansi"))
+            except HerdrError:
+                state = "unknown"
+            if state == "draft":
+                records += self.board.prompt_deferred("conductor typing", now)
+            elif state != "empty":
+                warnings.append("지휘 입력 줄을 못 읽음")
+                records += self.board.prompt_deferred("conductor input unknown", now)
+            else:
+                try:
+                    self.h("agent", "prompt", self.conductor, tick.prompt_line)
+                    records += self.board.prompt_result(True, "", now)
+                except HerdrError as e:
+                    records += self.board.prompt_result(False, e.code, now)
         for rec in records:
             _append_jsonl(self.wake_path, rec)
 
