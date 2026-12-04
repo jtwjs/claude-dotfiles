@@ -186,6 +186,21 @@ class Given_트랙_상태가_바뀔_때(BoardTest):
         bodies = [n["body"] for n in self.notes()]
         self.assertEqual([b for b in bodies if op in b], [], bodies)
 
+    def test_지휘_입력창에_초안이_있으면_초안과_깨우는_줄이_섞이지_않는다(self):
+        self.up("--timeout-min", "0.05", *FAST)
+        cp = self.conductor_pane()
+        self.s.herdr("pane", "send-text", cp, "초안 글")  # 사용자가 치다 만 글(Enter 없음)
+        self.track()
+        deferred = self.s.wait_for(lambda: [w for w in self.wake() if w["kind"] == "deferred"
+                                            and w["reason"] == "conductor typing"], timeout=15)
+        self.assertTrue(deferred, self.wake())
+        self.assertEqual(self.wake_lines(), [])
+        self.s.herdr("pane", "send-keys", cp, "enter")  # 사용자가 초안을 보낸다 → 입력창이 빈다
+        lines = self.s.wait_for(self.wake_lines, timeout=15)
+        self.assertEqual(len(lines), 1, self.s.fake_lines())
+        self.assertRegex(lines[0], r"^IN: \[seat\] timeout alpha-verify=idle/\d+m$")
+        self.assertIn("IN: 초안 글", self.s.fake_lines())
+
     def test_working_시간_초과는_기록만_남는다(self):
         self.up("--timeout-min", "0.1", *FAST)
         pane = self.track()
