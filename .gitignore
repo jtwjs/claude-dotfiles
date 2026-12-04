@@ -8,9 +8,14 @@
 !/agents/
 !/CLAUDE.md
 !/.claude/
+!/docs/
+!/phases/
+!/herdr/
+!/ghostty/
 .DS_Store
 *.bak
 .pending/
+__pycache__/
 
 # ── 하네스 (harness-init 이 추가) ────────────────────────────────────────────
 # 채점 리포트(weekly-readiness-check). 추세는 로컬에서만 본다.

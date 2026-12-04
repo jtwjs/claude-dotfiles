@@ -1,0 +1,13 @@
+# herdr 설정 — 정본은 이 레포의 herdr/config.toml이다.
+# sync.sh가 받기만 해서 ~/.config/herdr/config.toml에 깐다. 맥에서 고치면 다음 sync 때 diff로 묻는다.
+# 여기 없는 키는 herdr 기본값 그대로다.
+
+onboarding = false
+
+[ui.toast]
+# 승인 창 · 시간 초과 알림은 seat board가 낸다
+delivery = "off"
+
+[ui.sound]
+# 끝남은 알리지 않는다
+enabled = false

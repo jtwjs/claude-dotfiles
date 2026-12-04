@@ -1,0 +1,1016 @@
+#!/usr/bin/env python3
+"""herdr seat board — 지휘 자리 상태판.
+
+이 파일의 코어(Board · wake_line)는 시계 · 파일 · 프로세스를 부르지 않는다.
+시각과 herdr `agent list` 결과는 인자로만 받는다. 파이썬 3.9에서도 돈다.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unicodedata
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
+
+STATES = ("idle", "working", "blocked", "done", "unknown")
+TIMEOUT_STATES = ("idle", "done", "blocked", "unknown")
+READY_STATES = ("idle", "done")  # 지휘가 「쉼」
+
+
+def wake_line(entries) -> str:
+    """[(name, state, minutes), ...] → 지휘에 넣는 한 줄. 이름 순으로 잇는다."""
+    parts = [f"{name}={state}/{minutes}m" for name, state, minutes in sorted(entries, key=lambda e: e[0])]
+    return "[seat] timeout " + " ".join(parts)
+
+
+def _status(agent: dict) -> str:
+    s = agent.get("agent_status")
+    return s if s in STATES else "unknown"
+
+
+def _key(agent: dict) -> str:
+    name = agent.get("name")
+    return name if name is not None else agent.get("pane_id")
+
+
+def _iso(now: float) -> str:
+    return datetime.fromtimestamp(now).astimezone().isoformat()
+
+
+def _record(now: float, kind: str, entries: List[dict], reason: str) -> dict:
+    return {"at": _iso(now), "kind": kind, "entries": entries, "reason": reason}
+
+
+@dataclass
+class _Segment:
+    status: str
+    start: float
+    timed_out: bool = False
+    notified: bool = False  # 이 구간의 승인 대기 알림을 냈나
+
+
+@dataclass
+class Tick:
+    notifications: List[Tuple[str, str]] = field(default_factory=list)
+    prompt_line: Optional[str] = None
+    records: List[dict] = field(default_factory=list)
+    rows: List[dict] = field(default_factory=list)
+    conductor_status: Optional[str] = None
+
+
+class Board:
+    def __init__(self, conductor: str = "conductor", timeout_s: float = 900.0):
+        self.conductor = conductor
+        self.timeout_s = timeout_s
+        self._segments: Dict[str, _Segment] = {}
+        self._pending: Dict[str, float] = {}  # 미룬 깨우기: 키 → 그 구간 시작 시각
+        self._last_written: Optional[tuple] = None  # (kind, 이름 묶음, reason)
+        self._prompt_entries: List[dict] = []  # 직전 tick의 prompt_line 항목
+
+    def _entries(self, keys, now: float) -> List[dict]:
+        out = []
+        for k in sorted(keys):
+            seg = self._segments[k]
+            out.append({"name": k, "state": seg.status, "minutes": int((now - seg.start) // 60)})
+        return out
+
+    def _write_once(self, now: float, kind: str, entries: List[dict], reason: str) -> List[dict]:
+        sig = (kind, tuple(e["name"] for e in entries), reason)
+        if sig == self._last_written:
+            return []
+        self._last_written = sig
+        return [_record(now, kind, entries, reason)]
+
+    def tick(self, agents: list, now: float, tracks=None) -> Tick:
+        """tracks: 알림 · 깨우기 대상 이름 집합. 빈 집합이면 아무도 대상이 아니고, None이면 지휘 밖 모든 칸이다."""
+        t = Tick()
+        self._prompt_entries = []
+        conductor_status = None
+        seen = set()
+
+        for agent in agents:
+            if agent.get("name") == self.conductor:
+                conductor_status = _status(agent)
+                continue
+            key = _key(agent)
+            status = _status(agent)
+            seen.add(key)
+            seg = self._segments.get(key)
+            if seg is None or seg.status != status:
+                seg = _Segment(status, now)
+                self._segments[key] = seg
+            # 장부에 없는 칸은 줄에만 보인다. 장부에 늦게 올라온 칸도 그 구간의 알림 · 시간 초과를 한 번 받는다
+            watched = tracks is None or key in tracks
+            if watched and status == "blocked" and not seg.notified:
+                seg.notified = True
+                t.notifications.append(("승인 대기", f"{key} 승인 창에서 기다림"))
+            if watched and not seg.timed_out and now - seg.start >= self.timeout_s:
+                seg.timed_out = True
+                if status in TIMEOUT_STATES:
+                    minutes = int((now - seg.start) // 60)
+                    t.notifications.append(("시간 초과", f"{key} {status} {minutes}분째"))
+                    self._pending[key] = seg.start
+                else:
+                    t.records.append(_record(now, "logged", self._entries([key], now), "working"))
+            t.rows.append({
+                "name": agent.get("name"),
+                "pane_id": agent.get("pane_id"),
+                "status": status,
+                "minutes": int((now - seg.start) // 60),
+                "timed_out": seg.timed_out,
+            })
+
+        for key in list(self._segments):
+            if key not in seen:
+                del self._segments[key]
+        for key, start in list(self._pending.items()):
+            seg = self._segments.get(key)
+            if seg is None or seg.start != start:
+                del self._pending[key]
+
+        t.conductor_status = conductor_status
+        if not self._pending:
+            self._last_written = None
+            return t
+
+        entries = self._entries(self._pending, now)
+        if conductor_status is None:
+            t.records += self._write_once(now, "skipped", entries, "no conductor")
+        elif conductor_status in READY_STATES:
+            t.prompt_line = wake_line([(e["name"], e["state"], e["minutes"]) for e in entries])
+            self._prompt_entries = entries
+        else:
+            t.records += self._write_once(now, "deferred", entries, f"conductor {conductor_status}")
+        return t
+
+    def prompt_deferred(self, reason: str, now: float) -> list:
+        """직전 tick의 prompt_line을 넣지 않고 미룬다. 항목은 남기고 같은 이유가 이어지면 한 번만 쓴다."""
+        entries = self._prompt_entries
+        self._prompt_entries = []
+        return self._write_once(now, "deferred", entries, reason)
+
+    def prompt_result(self, ok: bool, reason: str, now: float) -> list:
+        entries = self._prompt_entries
+        if ok:
+            for e in entries:
+                self._pending.pop(e["name"], None)
+            self._last_written = ("delivered", tuple(e["name"] for e in entries), reason)
+            self._prompt_entries = []
+            return [_record(now, "delivered", entries, reason)]
+        return self._write_once(now, "failed", entries, reason)
+
+
+# ---- 토큰 · 장부 · 신뢰 값 · 백업 · 상태판 글 (입출력 없음) ----
+
+TRUST_BACKUP_KEEP = 5  # ADR-001 「결정할 것」 5번
+_BACKUP_RE = re.compile(r"^claude\.json\.(\d{8}-\d{6})(?:-(\d+))?$")  # 같은 초면 -1, -2 …
+
+
+def project_dir(cwd: str) -> str:
+    """Claude 대화 기록 폴더 이름: 영숫자 밖 글자를 모두 `-`로."""
+    return re.sub(r"[^A-Za-z0-9]", "-", cwd)
+
+
+def _utc_epoch(ts) -> Optional[float]:
+    if not isinstance(ts, str):
+        return None
+    s = ts[:-1] + "+00:00" if ts.endswith("Z") else ts
+    try:
+        dt = datetime.fromisoformat(s)
+    except ValueError:
+        try:
+            dt = datetime.strptime(ts, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp()
+
+
+def _response(line) -> Optional[Tuple[Optional[str], int, Optional[float]]]:
+    """대화 기록 한 줄 → (응답 id 또는 None, 출력 토큰, 시각 epoch 초). 응답 줄이 아니면 None.
+
+    토큰 세기 규칙은 여기 한 곳이다: assistant 줄 · usage.output_tokens가 bool이 아닌 int.
+    응답 id가 문자열이 아니면(없음 · 정수 등) id 없는 응답으로 본다.
+    """
+    try:
+        obj = json.loads(line)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(obj, dict) or obj.get("type") != "assistant":
+        return None
+    msg = obj.get("message")
+    if not isinstance(msg, dict) or not isinstance(msg.get("usage"), dict):
+        return None
+    out = msg["usage"].get("output_tokens")
+    if not isinstance(out, int) or isinstance(out, bool):
+        return None
+    mid = msg.get("id")
+    return (mid if isinstance(mid, str) else None), out, _utc_epoch(obj.get("timestamp"))
+
+
+class _Tally:
+    """응답별 출력 토큰 모음. 같은 문자열 id는 가장 큰 값 하나, id 없는 응답은 줄마다 센다."""
+
+    def __init__(self):
+        self.by_id: Dict[str, Tuple[int, Optional[float]]] = {}
+        self.no_id: List[Tuple[int, Optional[float]]] = []
+
+    def add(self, line) -> None:
+        r = _response(line)
+        if r is None:
+            return
+        mid, out, ts = r
+        if mid is None:
+            self.no_id.append((out, ts))
+            return
+        prev = self.by_id.get(mid)
+        if prev is None:
+            self.by_id[mid] = (out, ts)
+        else:
+            self.by_id[mid] = (max(prev[0], out), max([t for t in (prev[1], ts) if t is not None], default=None))
+
+    def totals(self, day_start=None) -> tuple:
+        """(합계, 마지막 응답 시각). day_start가 있으면 그 시각 이후 응답만."""
+        total, last = 0, None
+        for out, ts in list(self.by_id.values()) + self.no_id:
+            if day_start is not None and (ts is None or ts < day_start):
+                continue
+            total += out
+            if ts is not None and (last is None or ts > last):
+                last = ts
+        return total, last
+
+
+def output_tokens(lines, day_start=None) -> tuple:
+    """대화 기록 줄에서 응답 출력 토큰 합계와 마지막 응답 시각(epoch 초)."""
+    tally = _Tally()
+    for line in lines:
+        tally.add(line)
+    return tally.totals(day_start)
+
+
+def local_midnight(now: float) -> float:
+    d = datetime.fromtimestamp(now)
+    return d.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+
+def fmt_tokens(n) -> str:
+    if n is None:
+        return "?"
+    if n < 1000:
+        return str(n)
+    if n < 1_000_000:
+        return f"{n // 1000}k"
+    return f"{n / 1_000_000:.1f}M"
+
+
+def fmt_elapsed(seconds) -> str:
+    if seconds is None:
+        return "-"
+    m = int(seconds) // 60
+    if seconds < 3600:
+        return f"{m}분"
+    return f"{m // 60}시간 {m % 60}분"
+
+
+def _json_lines(lines):
+    for line in lines:
+        try:
+            obj = json.loads(line)
+        except (ValueError, TypeError):
+            continue
+        if isinstance(obj, dict):
+            yield obj
+
+
+def open_tracks(ledger_lines) -> list:
+    """시작 줄은 있고 합계 줄이 없는 verify · impl 트랙의 시작 줄."""
+    rows = list(_json_lines(ledger_lines))
+    closed = {r.get("session_id") for r in rows if r.get("kind") == "close"}
+    return [r for r in rows
+            if r.get("kind") == "start" and r.get("role") in ("verify", "impl")
+            and r.get("session_id") not in closed]
+
+
+def close_record(start: dict, total: int, last_ts, now: float) -> dict:
+    started = datetime.fromisoformat(start["started_at"]).timestamp()
+    end = last_ts if last_ts is not None else now
+    return {
+        "kind": "close",
+        "name": start.get("name"),
+        "session_id": start.get("session_id"),
+        "output_tokens": total,
+        "elapsed_s": max(0, int(end - started)),
+        "closed_at": _iso(now),
+    }
+
+
+def _load_claude_json(text: str) -> dict:
+    obj = json.loads(text)  # 깨진 JSON이면 JSONDecodeError(ValueError)
+    if not isinstance(obj, dict) or not isinstance(obj.get("projects"), dict):
+        raise ValueError("~/.claude.json 꼴이 아니다: 객체 · projects 객체가 필요하다")
+    return obj
+
+
+def _indent_of(text: str) -> Optional[int]:
+    for line in text.split("\n")[1:]:
+        stripped = line.lstrip(" ")
+        if stripped and len(stripped) != len(line):
+            return len(line) - len(stripped)
+    return None
+
+
+def set_trust(text: str, folder: str) -> Optional[str]:
+    """`projects[folder].hasTrustDialogAccepted` 한 칸만 true로 바꾼 글. 이미 true면 None."""
+    obj = _load_claude_json(text)
+    entry = obj["projects"].get(folder)
+    if entry is None:
+        obj["projects"][folder] = {"hasTrustDialogAccepted": True}
+    elif not isinstance(entry, dict):
+        raise ValueError(f"projects[{folder!r}]가 객체가 아니다")
+    elif entry.get("hasTrustDialogAccepted") is True:
+        return None
+    else:
+        entry["hasTrustDialogAccepted"] = True
+    out = json.dumps(obj, indent=_indent_of(text), ensure_ascii=False)
+    return out + "\n" if text.endswith("\n") else out
+
+
+def trust_only_changed(old_text: str, new_text: str, folder: str) -> bool:
+    try:
+        old = _load_claude_json(old_text)
+        new = _load_claude_json(new_text)
+    except ValueError:
+        return False
+    new_entry = new["projects"].pop(folder, None)
+    if not isinstance(new_entry, dict) or new_entry.get("hasTrustDialogAccepted") is not True:
+        return False
+    old_entry = old["projects"].pop(folder, None)
+    if old_entry is not None:
+        if not isinstance(old_entry, dict):
+            return False
+        rest_old = {k: v for k, v in old_entry.items() if k != "hasTrustDialogAccepted"}
+        rest_new = {k: v for k, v in new_entry.items() if k != "hasTrustDialogAccepted"}
+        if rest_old != rest_new:
+            return False
+    return old == new
+
+
+def backups_to_delete(names: list, keep: int) -> list:
+    """`claude.json.<YYYYmmdd-HHMMSS>` 중 최근 keep개를 남기고 지울 이름(오래된 것부터)."""
+    stamped = sorted((m.group(1), int(m.group(2) or 0), n) for n in names for m in [_BACKUP_RE.match(n)] if m)
+    return [n for _, _, n in stamped[:max(len(stamped) - keep, 0)]]
+
+
+def display_width(s: str) -> int:
+    return sum(2 if unicodedata.east_asian_width(c) in ("W", "F") else 1 for c in s)
+
+
+def _fit(s: str, w: int) -> str:
+    """display_width가 w를 넘으면 잘라 끝에 …를 붙인다."""
+    if display_width(s) <= w:
+        return s
+    out, used = "", 0
+    for c in s:
+        cw = display_width(c)
+        if used + cw > w - 1:
+            break
+        out += c
+        used += cw
+    return out + "…"
+
+
+def _pad(s: str, w: int) -> str:
+    s = _fit(s, w)
+    return s + " " * (w - display_width(s))
+
+
+_ROLE_LABEL = {"verify": "검증", "impl": "구현"}
+# 트랙 칸 뒤 열 너비: 칸 · 상태 · 몇 분째 · 걸린 시간 · 출력
+_COLS = (4, 7, 7, 11, 5)
+_BLOCKED_MARK = "← 승인 창"
+
+
+def render(header: str, rows: list, width: int = 80) -> str:
+    rest = sum(_COLS) + len(_COLS) + 1 + display_width(_BLOCKED_MARK)
+    names = [str(r.get("track") or "") for r in rows]
+    track_w = max(4, min(max([display_width(n) for n in names] + [4]), width - rest))
+    lines = [_fit(header, width)]
+
+    def line(cells, tail=""):
+        parts = [_pad(cells[0], track_w)] + [_pad(c, w) for c, w in zip(cells[1:], _COLS)]
+        text = " ".join(parts)
+        if tail:
+            text += " " + tail
+        return _fit(text.rstrip(), width)
+
+    lines.append(line(["트랙", "칸", "상태", "몇 분째", "걸린 시간", "출력"]))
+    for name, r in zip(names, rows):
+        minutes = f"{r.get('minutes', 0)}분" + ("⏰" if r.get("timed_out") else "")
+        cells = [name, _ROLE_LABEL.get(r.get("role"), "-"), str(r.get("status")), minutes,
+                 fmt_elapsed(r.get("elapsed")), fmt_tokens(r.get("tokens"))]
+        lines.append(line(cells, _BLOCKED_MARK if r.get("status") == "blocked" else ""))
+    return "\n".join(lines) + "\n"
+
+
+# ---- 지휘 입력 줄 판정 (입출력 없음) ----
+
+_ESC_RE = re.compile(r"\x1b(?:\[([0-9;:?]*)([@-~])|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
+_RULE_RE = re.compile(r"─{3,}")
+
+
+def _sgr_dim(params: str, dim: bool) -> bool:
+    """SGR 파라미터를 읽어 흐림 여부를 돌려준다. 색 지정(38 · 48 · 58) 안의 숫자는 흐림 판정에 쓰지 않는다."""
+    parts = params.split(";")  # : 가 든 파라미터(콜론 묶음)는 통째로 하나 — 흐림도 끔도 아니고 뒤를 건너뛰지도 않는다
+    i = 0
+    while i < len(parts):
+        p = parts[i]
+        if p in ("38", "48", "58") and i + 1 < len(parts):
+            i += {"5": 3, "2": 5}.get(parts[i + 1], 1)  # 5;n · 2;r;g;b 를 건너뛴다
+            continue
+        if p in ("", "0", "22"):
+            dim = False
+        elif p == "2":
+            dim = True
+        i += 1
+    return dim
+
+
+def _cells(raw: str, dim: bool) -> Tuple[List[Tuple[str, bool]], bool]:
+    """한 줄의 보이는 글자와 흐림 여부. SGR 2로 흐림을 켜고 0 · 22(또는 빈 SGR)로 끈다."""
+    out: List[Tuple[str, bool]] = []
+    pos = 0
+    for m in _ESC_RE.finditer(raw):
+        out += [(c, dim) for c in raw[pos:m.start()] if c != "\r"]
+        pos = m.end()
+        if m.group(2) == "m":
+            dim = _sgr_dim(m.group(1) or "", dim)
+    out += [(c, dim) for c in raw[pos:] if c != "\r"]
+    return out, dim
+
+
+def input_state(screen: str) -> str:
+    """Claude 화면 글(ANSI)에서 입력창 상태: "empty" · "draft" · "unknown"."""
+    raws = screen.split("\n")
+    plains = [_ESC_RE.sub("", r).replace("\r", "") for r in raws]
+    is_rule = [bool(_RULE_RE.fullmatch(p.strip())) for p in plains]
+    found = None
+    for i, p in enumerate(plains):
+        if not p.lstrip().startswith("❯"):
+            continue
+        above = next((j for j in range(i - 1, -1, -1) if plains[j].strip()), None)
+        if above is not None and is_rule[above]:
+            found = i
+    if found is None:
+        return "unknown"
+    dim = False
+    for k in range(found, len(raws)):
+        if k > found and is_rule[k]:
+            break
+        cells, dim = _cells(raws[k], dim)
+        if k == found:  # ❯와 바로 뒤 공백 하나 다음부터
+            while cells and cells[0][0].isspace():
+                cells.pop(0)
+            cells = cells[1:]
+            if cells and cells[0][0].isspace():
+                cells = cells[1:]
+        if any(not d and not c.isspace() for c, d in cells):
+            return "draft"
+    return "empty"
+
+
+# ---- 셸: herdr · 파일 · 시계 (여기부터 입출력이 있다) ----
+
+SEAT_LABEL = "seat"
+TAB_COMMAND, TAB_TRACK, TAB_BACK = "지휘", "트랙", "뒤"
+ROLE_TAB = {"verify": TAB_TRACK, "impl": TAB_BACK}
+NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+
+
+class HerdrError(Exception):
+    def __init__(self, code: str, message: str = ""):
+        super().__init__(f"{code}: {message}" if message else code)
+        self.code = code
+
+
+class Herdr:
+    """herdr CLI 부르기. session이 있으면 늘 `--session`을 붙인다."""
+
+    def __init__(self, session: Optional[str], timeout_s: float = 10.0):
+        self.session = session
+        self.timeout_s = timeout_s
+
+    def _run(self, args) -> subprocess.CompletedProcess:
+        cmd = ["herdr"] + (["--session", self.session] if self.session else []) + list(args)
+        try:
+            return subprocess.run(cmd, capture_output=True, text=True, timeout=self.timeout_s)
+        except subprocess.TimeoutExpired:
+            raise HerdrError("timeout", f"herdr {' '.join(args[:2])}가 {self.timeout_s:g}초 안에 끝나지 않았다")
+
+    def text(self, *args: str) -> str:
+        """결과가 JSON이 아닌 명령(pane read · agent read): 성공하면 stdout 그대로."""
+        r = self._run(args)
+        if r.returncode == 0:
+            return r.stdout
+        try:
+            err = json.loads(r.stdout or r.stderr).get("error") or {}
+            code = str(err.get("code"))
+        except (ValueError, AttributeError):
+            code = "herdr_failed"
+        raise HerdrError(code, (r.stderr or r.stdout).strip()[:300])
+
+    def __call__(self, *args: str) -> Any:
+        r = self._run(args)
+        data = None
+        for text in (r.stdout, r.stderr):
+            try:
+                data = json.loads(text)
+                break
+            except ValueError:
+                continue
+        if r.returncode == 0 and isinstance(data, dict) and "result" in data:
+            return data["result"]
+        if r.returncode == 0 and not r.stdout.strip():  # pane run처럼 성공하면 아무것도 안 쓰는 명령
+            return {}
+        err = data.get("error") if isinstance(data, dict) else None
+        if isinstance(err, dict):
+            raise HerdrError(str(err.get("code")), str(err.get("message", "")))
+        raise HerdrError("herdr_failed", (r.stderr or r.stdout).strip()[:300])
+
+
+def _now_iso() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _state_dir() -> str:
+    return os.environ.get("SEAT_STATE_DIR") or os.path.expanduser("~/.local/state/herdr-seat")
+
+
+def _claude_json_path() -> str:
+    return os.environ.get("SEAT_CLAUDE_JSON") or os.path.expanduser("~/.claude.json")
+
+
+def _append_jsonl(path: str, obj: dict) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(obj, ensure_ascii=False) + "\n")
+
+
+def _ledger_start(name, track, role, session_id, cwd, pane_id) -> None:
+    _append_jsonl(os.path.join(_state_dir(), "tracks.jsonl"), {
+        "kind": "start", "name": name, "track": track, "role": role, "session_id": session_id,
+        "cwd": cwd, "pane_id": pane_id, "started_at": _now_iso(),
+    })
+
+
+def _warn(msg: str) -> None:
+    print(f"seat: {msg}", file=sys.stderr)
+
+
+def _seat_workspace(h: Herdr) -> Optional[str]:
+    for w in h("workspace", "list").get("workspaces", []):
+        if w.get("label") == SEAT_LABEL:
+            return w.get("workspace_id")
+    return None
+
+
+def write_trust(folder: str) -> bool:
+    """신뢰 파일에 folder의 신뢰 값을 쓴다(백업 → 임시 파일 → 이름 바꾸기 → 다시 읽어 확인).
+
+    쓸 것이 없거나 성공하면 True, 실패하면 경고를 쓰고 False. 깨진 파일은 건드리지 않는다.
+    """
+    path = os.path.realpath(_claude_json_path())  # 링크면 링크가 가리키는 파일을 바꾼다
+    try:
+        with open(path, encoding="utf-8") as f:
+            original = f.read()
+            read_stat = os.fstat(f.fileno())
+        new = set_trust(original, folder)
+    except (OSError, ValueError) as e:
+        _warn(f"신뢰 실패: {path}를 읽지 못했다({e}). 파일은 그대로 둔다")
+        return False
+    if new is None:
+        return True
+    backup_dir = os.path.join(_state_dir(), "backup")
+    tmp = None
+    try:
+        os.makedirs(backup_dir, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        base = os.path.join(backup_dir, "claude.json." + stamp)
+        # 같은 초 백업은 지금 있는 것 중 가장 큰 번호 다음을 쓴다(지워진 번호를 다시 쓰면 시각 순이 꼬인다)
+        used = [int(m.group(2) or 0) for m in map(_BACKUP_RE.match, os.listdir(backup_dir))
+                if m and m.group(1) == stamp]
+        n = max(used) + 1 if used else 0
+        backup = f"{base}-{n}" if n else base
+        while True:  # 이미 있는 백업은 덮지 않는다
+            try:
+                fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                break
+            except FileExistsError:
+                n += 1
+                backup = f"{base}-{n}"
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            os.fchmod(f.fileno(), 0o600)
+            f.write(original)
+        mode = os.stat(path).st_mode & 0o7777
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".claude.json.seat-")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            os.fchmod(f.fileno(), mode)
+            f.write(new)
+        now_stat = os.stat(path)
+        if (now_stat.st_size, now_stat.st_mtime_ns) != (read_stat.st_size, read_stat.st_mtime_ns):
+            _warn(f"신뢰 실패: 읽은 뒤 {path}가 바뀌었다. 덮지 않는다")
+            os.unlink(tmp)
+            return False
+        os.replace(tmp, path)
+        tmp = None
+        with open(path, encoding="utf-8") as f:
+            reread = f.read()
+    except (OSError, ValueError) as e:  # ValueError: 인코딩할 수 없는 글자 등
+        _warn(f"신뢰 실패: 쓰기 중 오류({e.__class__.__name__}: {e})")
+        return False
+    finally:
+        if tmp is not None and os.path.exists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+    if not trust_only_changed(original, reread, folder):
+        _warn(f"신뢰 실패: 다시 읽은 {path}에 신뢰 값 말고도 바뀐 것이 있다. 백업: {backup}")
+        return False
+    for name in backups_to_delete(os.listdir(backup_dir), TRUST_BACKUP_KEEP):
+        try:
+            os.unlink(os.path.join(backup_dir, name))
+        except OSError:
+            pass
+    return True
+
+
+def cmd_up(h: Herdr, a) -> int:
+    cwd = os.path.realpath(a.cwd)
+    if _seat_workspace(h) is not None:
+        _warn("seat 워크스페이스가 이미 있다")
+        return 2
+    created = h("workspace", "create", "--label", SEAT_LABEL, "--cwd", cwd, "--no-focus")
+    ws = created["workspace"]["workspace_id"]
+    root_pane = created["root_pane"]["pane_id"]
+    h("tab", "rename", created["tab"]["tab_id"], TAB_COMMAND)
+    for label in (TAB_TRACK, TAB_BACK):
+        h("tab", "create", "--workspace", ws, "--label", label, "--cwd", cwd, "--no-focus")
+    board_pane = h("pane", "split", root_pane, "--direction", "right", "--cwd", cwd,
+                   "--no-focus")["pane"]["pane_id"]
+    board_cmd = " ".join(shlex.quote(x) for x in [
+        sys.executable, os.path.abspath(__file__), "board", "--conductor", a.conductor,
+        "--timeout-min", f"{a.timeout_min:g}", "--interval", f"{a.interval:g}"])
+    h("pane", "run", board_pane, board_cmd)
+    sid = str(uuid.uuid4())
+    not_ready = False
+    try:
+        h("agent", "start", a.conductor, "--kind", "claude", "--pane", root_pane, "--",
+          "--session-id", sid, *a.claude_args)
+    except HerdrError as e:
+        if e.code != "agent_not_ready":
+            raise
+        not_ready = True
+    _ledger_start(a.conductor, None, "conductor", sid, cwd, root_pane)
+    if not_ready:
+        print(f"지휘 칸 {root_pane}이 시작 중 막혔다. 그 칸을 확인해 달라")
+        return 3
+    print(f"seat 준비: 지휘 {root_pane} · 상태판 {board_pane}")
+    return 0
+
+
+def cmd_track(h: Herdr, a) -> int:
+    name = f"{a.track}-{a.role}"
+    cwd = os.path.realpath(a.cwd)
+    ws = _seat_workspace(h)
+    tab = None
+    if ws is not None:
+        tab = next((t.get("tab_id") for t in h("tab", "list", "--workspace", ws).get("tabs", [])
+                    if t.get("label") == ROLE_TAB[a.role]), None)
+    if tab is None:
+        _warn(f"seat 워크스페이스의 「{ROLE_TAB[a.role]}」 탭이 없다. seat up을 먼저 부른다")
+        return 2
+    if any(ag.get("name") == name for ag in h("agent", "list").get("agents", [])):
+        _warn(f"{name} 에이전트가 이미 있다")
+        return 2
+
+    trust_ok = write_trust(cwd)
+
+    panes = [p for p in h("pane", "list", "--workspace", ws).get("panes", []) if p.get("tab_id") == tab]
+    direction = "right" if len(panes) % 2 == 1 else "down"
+    new_pane = h("pane", "split", panes[-1]["pane_id"], "--direction", direction, "--cwd", cwd,
+                 "--no-focus")["pane"]["pane_id"]
+    sid = str(uuid.uuid4())
+    not_ready = False
+    try:
+        h("agent", "start", name, "--kind", "claude", "--pane", new_pane, "--",
+          "--session-id", sid, *a.claude_args)
+    except HerdrError as e:
+        if e.code != "agent_not_ready":
+            _warn(f"{name} 시작 실패({e}). 이 명령이 만든 칸 {new_pane}을 닫는다")
+            try:
+                h("pane", "close", new_pane)
+            except HerdrError as close_err:
+                _warn(f"칸 {new_pane} 닫기 실패({close_err})")
+            return 1
+        not_ready = True
+        print(f"{new_pane}에서 확인 필요: {name}이 시작 중 막혔다"
+              + (". 프롬프트는 넣지 않았다" if a.prompt else ""))
+    if not not_ready and a.prompt:
+        try:
+            h("agent", "prompt", name, a.prompt)
+        except HerdrError as e:
+            _warn(f"{name}에 프롬프트를 넣지 못했다({e})")
+    _ledger_start(name, a.track, a.role, sid, cwd, new_pane)
+    if not trust_ok:
+        return 4
+    if not_ready:
+        return 3
+    print(f"{name} 띄움: {new_pane}")
+    return 0
+
+
+def _projects_dir() -> str:
+    return os.environ.get("SEAT_CLAUDE_PROJECTS") or os.path.expanduser("~/.claude/projects")
+
+
+def _read_lines(path: str) -> List[str]:
+    try:
+        # 못 읽는 바이트는 대체 글자로: 그 줄만 JSON이 아니게 되어 건너뛰고 다른 줄은 그대로 쓴다
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read().splitlines()
+    except OSError:
+        return []
+
+
+def _epoch_of(iso) -> Optional[float]:
+    try:
+        return datetime.fromisoformat(iso).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+class _Transcript(_Tally):
+    """대화 기록 하나의 이어 읽기 상태: 읽은 바이트 위치 + 응답 모음(_Tally와 같은 규칙)."""
+
+    def __init__(self):
+        super().__init__()
+        self.pos = 0
+
+    def feed(self, path: str) -> None:
+        size = os.path.getsize(path)
+        if size < self.pos:  # 줄어들었으면 처음부터
+            self.__init__()
+        if size == self.pos:
+            return
+        with open(path, "rb") as f:
+            f.seek(self.pos)
+            chunk = f.read()
+        end = chunk.rfind(b"\n")
+        if end < 0:  # 줄바꿈 없는 끝 줄은 완성된 뒤 센다
+            return
+        self.pos += end + 1
+        for raw in chunk[:end].split(b"\n"):
+            try:
+                self.add(raw.decode("utf-8"))
+            except UnicodeDecodeError:
+                continue
+
+
+class BoardLoop:
+    """상태판 한 바퀴: herdr 읽기 → 판정 → 알림 · 깨우기 · 기록 → 그리기."""
+
+    def __init__(self, h: Herdr, conductor: str, timeout_min: float):
+        self.h = h
+        self.conductor = conductor
+        self.timeout_min = timeout_min
+        self.board = Board(conductor, timeout_s=timeout_min * 60)
+        self.state = _state_dir()
+        self.ledger_path = os.path.join(self.state, "tracks.jsonl")
+        self.wake_path = os.path.join(self.state, "wake.jsonl")
+        self.notify_log = os.environ.get("SEAT_NOTIFY_LOG")
+        self._transcripts: Dict[str, _Transcript] = {}
+        self._procs: List[Tuple[str, subprocess.Popen]] = []
+
+    # ── 알림 ──
+    def _notify(self, title: str, body: str, warnings: List[str]) -> None:
+        if self.notify_log:
+            _append_jsonl(self.notify_log, {"at": _now_iso(), "title": title, "body": body})
+            return
+        try:
+            # 제목 · 본문은 스크립트 글에 끼우지 않고 인자로 넘긴다
+            self._procs.append(("osascript", subprocess.Popen(
+                ["osascript", "-e", "on run argv",
+                 "-e", "display notification (item 2 of argv) with title (item 1 of argv)",
+                 "-e", "end run", title, body],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)))
+            self._procs.append(("afplay", subprocess.Popen(
+                ["afplay", "/System/Library/Sounds/Glass.aiff"],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)))
+        except OSError as e:
+            warnings.append(f"알림 실패({e.__class__.__name__})")
+
+    def _reap(self, warnings: List[str]) -> None:
+        alive = []
+        for kind, p in self._procs:
+            rc = p.poll()
+            if rc is None:
+                alive.append((kind, p))
+            elif rc != 0 and kind == "osascript":
+                warnings.append(f"알림 실패(osascript {rc})")
+        self._procs = alive
+
+    # ── 토큰 ──
+    def _tokens(self, start: Optional[dict], day_start=None) -> tuple:
+        """(total, last_ts). 대화 기록이 없으면 (None, None). 늘어난 만큼만 이어 읽는다."""
+        if not start or not isinstance(start.get("session_id"), str) or not isinstance(start.get("cwd"), str):
+            return None, None
+        path = os.path.join(_projects_dir(), project_dir(start["cwd"]), f"{start['session_id']}.jsonl")
+        tr = self._transcripts.setdefault(path, _Transcript())
+        try:
+            tr.feed(path)
+        except OSError:
+            self._transcripts.pop(path, None)
+            return None, None
+        return tr.totals(day_start)
+
+    # ── 한 바퀴 ──
+    def once(self, now: float, width: int = 80) -> str:
+        """한 바퀴를 돌고 그린 글을 돌려준다. 뜻밖의 예외는 밖으로 내지 않고 머리줄 경고로 그린다."""
+        try:
+            return self._once(now, width)
+        except Exception as e:  # noqa: BLE001 — 상태판은 죽지 않고 다음 바퀴에 처음부터 다시 돈다
+            return self._render(self._header(now, None, None, [f"상태판 오류({e.__class__.__name__})"]), [], width)
+
+    def _once(self, now: float, width: int) -> str:
+        warnings: List[str] = []
+        self._reap(warnings)
+        # 장부를 agent list보다 먼저 읽는다: 그 사이 track이 쓴 시작 줄을 「닫힘」으로 잘못 보지 않게
+        ledger = _read_lines(self.ledger_path)
+        try:
+            listed = self.h("agent", "list")
+            # 기본값 없이 읽는다: agents가 없으면 아래 꼴 검사에 걸려 그 바퀴는 판정 · 장부 닫기를 하지 않는다
+            agents = listed.get("agents") if isinstance(listed, dict) else None
+        except HerdrError:
+            return self._render(self._header(now, None, None, ["herdr 연결 안 됨"]), [], width)
+
+        if not isinstance(agents, list) or not all(isinstance(ag, dict) for ag in agents):
+            # 꼴이 다른 바퀴는 판정하지 않는다: tick 중간 예외로 구간 표시만 찍히고 알림이 빠지는 일을 막는다
+            raise ValueError("agent list 꼴이 다르다")
+        opened = open_tracks(ledger)
+        tick = self.board.tick(agents, now, tracks={t.get("name") for t in opened})
+        for title, body in tick.notifications:
+            self._notify(title, body, warnings)
+
+        records = list(tick.records)
+        if tick.prompt_line:
+            # 넣기 전에 지휘 입력 줄을 본다: 초안이 있으면 agent prompt가 초안 뒤에 붙여 Enter까지 보낸다
+            try:
+                state = input_state(self.h.text("agent", "read", self.conductor, "--source", "visible",
+                                                "--format", "ansi"))
+            except HerdrError:
+                state = "unknown"
+            if state == "draft":
+                warnings.append("지휘 입력 중 · 깨우기 미룸")
+                records += self.board.prompt_deferred("conductor typing", now)
+            elif state != "empty":
+                warnings.append("지휘 입력 줄을 못 읽음")
+                records += self.board.prompt_deferred("conductor input unknown", now)
+            else:
+                try:
+                    self.h("agent", "prompt", self.conductor, tick.prompt_line)
+                    records += self.board.prompt_result(True, "", now)
+                except HerdrError as e:
+                    records += self.board.prompt_result(False, e.code, now)
+        for rec in records:
+            _append_jsonl(self.wake_path, rec)
+
+        alive = {ag.get("name") for ag in agents}
+        for start in opened:
+            if start.get("name") not in alive:
+                total, last_ts = self._tokens(start)
+                try:
+                    rec = close_record(start, total or 0, last_ts, now)
+                except (KeyError, TypeError, ValueError):
+                    warnings.append(f"장부 줄 꼴이 다름({start.get('name')})")
+                    continue
+                _append_jsonl(self.ledger_path, rec)
+
+        starts = [r for r in _json_lines(ledger) if r.get("kind") == "start"]
+        latest = {}
+        for r in starts:
+            latest[r.get("name")] = r
+        rows = []
+        for row in tick.rows:
+            start = latest.get(row["name"])
+            started = _epoch_of(start.get("started_at")) if start else None
+            rows.append({
+                "track": row["name"] or row["pane_id"],
+                "role": start.get("role") if start else None,
+                "status": row["status"],
+                "minutes": row["minutes"],
+                "timed_out": row["timed_out"],
+                "elapsed": max(0.0, now - started) if started is not None else None,
+                "tokens": self._tokens(start)[0],
+            })
+        conductor_start = next((r for r in reversed(starts)
+                                if r.get("role") == "conductor" and r.get("name") == self.conductor), None)
+        today, _ = self._tokens(conductor_start, day_start=local_midnight(now))
+        return self._render(self._header(now, tick.conductor_status, today, warnings), rows, width)
+
+    @staticmethod
+    def _render(parts: List[str], rows: list, width: int) -> str:
+        """머리줄은 자르지 않고 「 · 」 단위로 칸 너비에 맞춰 여러 줄로 나눈다."""
+        head: List[str] = []
+        for part in parts:
+            if head and display_width(head[-1] + " · " + part) <= width:
+                head[-1] += " · " + part
+            else:
+                head.append(_fit(part, width))
+        body = render(head[0], rows, width).split("\n", 1)[1]
+        return "\n".join(head) + "\n" + body
+
+    def _header(self, now: float, conductor_status, today, warnings: List[str]) -> List[str]:
+        parts = [
+            "seat 상태판",
+            datetime.fromtimestamp(now).strftime("%H:%M:%S"),
+            f"시간 초과 {self.timeout_min:g}분",
+            f"지휘 {self.conductor} {conductor_status or '없음'}",
+            f"오늘 출력 {fmt_tokens(today)}",
+        ] + warnings
+        return parts
+
+
+def cmd_board(h: Herdr, a) -> int:
+    loop = BoardLoop(h, a.conductor, a.timeout_min)
+    try:
+        while True:
+            # 마지막 칸에 닿으면 접히는 터미널이 있어 한 칸 남긴다
+            width = max(20, shutil.get_terminal_size((81, 24)).columns - 1)
+            text = loop.once(time.time(), width)
+            sys.stdout.write("\x1b[H\x1b[2J" + text)
+            sys.stdout.flush()
+            time.sleep(a.interval)
+    except KeyboardInterrupt:
+        return 0
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="seat.py", description="herdr 지휘 자리")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    up = sub.add_parser("up", help="seat 워크스페이스와 지휘 · 상태판 칸을 만든다")
+    tr = sub.add_parser("track", help="트랙 칸을 띄운다")
+    bd = sub.add_parser("board", help="상태판")
+    for sp in (up, tr, bd):
+        sp.add_argument("--session")
+    for sp in (up, tr):
+        sp.add_argument("--cwd", default=os.getcwd())
+    for sp in (up, bd):
+        sp.add_argument("--conductor", default="conductor")
+        sp.add_argument("--timeout-min", type=float, default=15)
+        sp.add_argument("--interval", type=float, default=2)
+    tr.add_argument("track")
+    tr.add_argument("--role", required=True)
+    tr.add_argument("--prompt")
+    return p
+
+
+def main(argv) -> int:
+    argv = list(argv)
+    claude_args: List[str] = []
+    if "--" in argv:
+        i = argv.index("--")
+        argv, claude_args = argv[:i], argv[i + 1:]
+    a = _parser().parse_args(argv)
+    a.claude_args = claude_args
+    if a.cmd == "track":
+        if a.role not in ROLE_TAB:
+            _warn(f"--role은 verify · impl 중 하나다: {a.role!r}")
+            return 2
+        if not NAME_RE.fullmatch(f"{a.track}-{a.role}"):
+            _warn(f"이름 {a.track}-{a.role}이 [a-z][a-z0-9_-]{{0,31}}에 맞지 않는다")
+            return 2
+    if os.environ.get("HERDR_ENV") != "1" and not a.session:
+        _warn("herdr 칸 밖이다. 기본 세션을 건드리지 않으려고 --session 없이는 herdr를 부르지 않는다")
+        return 2
+    h = Herdr(a.session)
+    try:
+        return {"up": cmd_up, "track": cmd_track, "board": cmd_board}[a.cmd](h, a)
+    except HerdrError as e:
+        _warn(f"herdr 오류: {e}")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

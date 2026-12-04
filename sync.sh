@@ -14,6 +14,9 @@ CCS="$HOME/.config/ccstatusline"
 STATUS_SCRIPTS="statusline-5hr-segment.sh statusline-skill-hints.sh statusline-sdd.py statusline-session-name.sh"   # ccstatusline custom-command 가 부르는 스크립트
 EXTRA_FILES="bin/daily-hub daily-hub.json"   # 하루 마감 페이지 래퍼·설정(claude-harness scripts/daily-hub). 2026-10-18
 MY_SKILL_SKIP="synced aside-browser"   # 계정 동기화 · Aside 앱 관리 → 옮기지 않음
+# herdr · Ghostty 설정과 지휘 자리 스크립트. 레포 → ~/.config 받기만 한다(레포가 정본, export하지 않는다).
+# ~/.config/herdr 에는 소켓 · 로그 · 세션 파일이 있어 폴더를 통째로 지우거나 덮지 않고 이 파일들만 쓴다.
+CONFIG_FILES="herdr/config.toml herdr/seat/seat.py ghostty/config.ghostty"
 
 die() { echo "✋ $*" >&2; exit 1; }
 
@@ -191,7 +194,7 @@ else
 fi
 
 # ── 5. import ───────────────────────────────────────────────
-for f in "$C/settings.json" "$CCS/settings.json" "$C/CLAUDE.md"; do
+for f in "$C/settings.json" "$CCS/settings.json" "$C/CLAUDE.md" $(for x in $CONFIG_FILES; do printf '%s ' "$HOME/.config/$x"; done); do
   [ -L "$f" ] && die "$f 가 심볼릭 링크입니다. 이 스크립트는 복사 방식만 지원합니다"
 done
 
@@ -200,6 +203,13 @@ P="$REPO/.pending"
 for s in $STATUS_SCRIPTS; do
   cmp -s "$REPO/claude/$s" "$C/$s" 2>/dev/null \
     || { echo "── $s 변경 ──"; echo "$s" >> "$P/changed"; }
+done
+for f in $CONFIG_FILES; do
+  if ! cmp -s "$REPO/$f" "$HOME/.config/$f" 2>/dev/null; then
+    echo "── $f 변경 ──"
+    [ -f "$HOME/.config/$f" ] && { diff -u "$HOME/.config/$f" "$REPO/$f" | head -40 || true; }
+    echo "$f" >> "$P/changed"
+  fi
 done
 
 if [ -s "$P/changed" ]; then
@@ -211,7 +221,8 @@ fi
 
 BK="$C/backups/dotfiles-$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$BK" && chmod 700 "$BK"
-for f in "$C/settings.json" "$CCS/settings.json" "$C/CLAUDE.md" $(for s in $STATUS_SCRIPTS; do printf '%s ' "$C/$s"; done); do
+for f in "$C/settings.json" "$CCS/settings.json" "$C/CLAUDE.md" $(for s in $STATUS_SCRIPTS; do printf '%s ' "$C/$s"; done) \
+         $(for x in $CONFIG_FILES; do printf '%s ' "$HOME/.config/$x"; done); do
   [ -f "$f" ] && cp "$f" "$BK/" || true
 done
 
@@ -225,6 +236,10 @@ for x in $EXTRA_FILES; do [ -f "$REPO/claude/$x" ] && mkdir -p "$(dirname "$C/$x
 for s in $STATUS_SCRIPTS; do
   cp "$REPO/claude/$s" "$C/$s" && chmod +x "$C/$s"
 done
+for f in $CONFIG_FILES; do
+  mkdir -p "$(dirname "$HOME/.config/$f")" && cp "$REPO/$f" "$HOME/.config/$f"
+done
+chmod +x "$HOME/.config/herdr/seat/seat.py"
 
 for d in "$REPO"/claude/skills/*/; do
   n="$(basename "$d")"
