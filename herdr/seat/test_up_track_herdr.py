@@ -1,0 +1,203 @@
+"""Step 4 — `seat up` · `seat track` 통합 테스트 (AC-4 · AC-5 · AC-6 · AC-12 · AC-14 · AC-15).
+
+테스트마다 이름 붙인 헤드리스 herdr 세션을 새로 띄우고 가짜 claude를 쓴다(test_support).
+herdr · cc가 없으면 건너뛴다. 파이썬 3.9에서도 돈다.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import stat
+import tempfile
+import unittest
+from datetime import datetime
+from pathlib import Path
+
+from test_support import HerdrSession, clean_env, run_seat
+
+SAMPLE = {
+    "numStartups": 3,
+    "projects": {"/tmp/fake/one": {"allowedTools": [], "hasTrustDialogAccepted": True, "lastCost": 0.1}},
+    "userID": "xxxx",
+}
+UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+BACKUP = re.compile(r"^claude\.json\.\d{8}-\d{6}$")
+
+
+def dumps2(obj) -> str:
+    return json.dumps(obj, indent=2, ensure_ascii=False)
+
+
+class SessionTest(unittest.TestCase):
+    """테스트마다 새 세션. 신뢰 파일은 가짜 샘플로 둔다."""
+
+    def setUp(self):
+        self.s = HerdrSession(self)
+        self.s.claude_json.write_text(dumps2(SAMPLE), encoding="utf-8")
+        os.chmod(self.s.claude_json, 0o644)
+
+    def up(self):
+        r = self.s.seat("up", "--cwd", str(self.s.work))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r
+
+    def track(self, track, role, *extra, cwd=None):
+        return self.s.seat("track", track, "--role", role, "--cwd", str(cwd or self.s.work), *extra)
+
+
+class Given_빈_세션에서_up(SessionTest):
+    def test_up은_탭_셋과_지휘_탭_칸_둘을_만든다(self):
+        self.up()
+        self.assertEqual([w["label"] for w in self.s.workspaces()], ["seat"])
+        self.assertEqual(sorted(t["label"] for t in self.s.tabs()), sorted(["지휘", "트랙", "뒤"]))
+        command_panes = self.s.panes_in("지휘")
+        self.assertEqual(len(command_panes), 2)
+        conductor = self.s.agent("conductor")
+        self.assertIsNotNone(conductor)
+        self.assertIn(conductor["pane_id"], [p["pane_id"] for p in command_panes])
+
+    def test_seat가_이미_있으면_up은_2다(self):
+        self.up()
+        before = len(self.s.panes())
+        r = self.s.seat("up", "--cwd", str(self.s.work))
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertEqual(len(self.s.workspaces()), 1)
+        self.assertEqual(len(self.s.panes()), before)
+
+    def test_up은_장부에_지휘_시작_줄을_쓴다(self):
+        self.up()
+        starts = [l for l in self.s.ledger() if l.get("kind") == "start" and l.get("role") == "conductor"]
+        self.assertEqual(len(starts), 1)
+        line = starts[0]
+        self.assertEqual((line["name"], line["track"], line["cwd"]),
+                         ("conductor", None, os.path.realpath(str(self.s.work))))
+        self.assertRegex(line["session_id"], UUID)
+        self.assertEqual(line["pane_id"], self.s.agent("conductor")["pane_id"])
+        self.assertIsNotNone(datetime.fromisoformat(line["started_at"]).tzinfo)
+
+
+class Given_seat가_떠_있을_때_track(SessionTest):
+    def setUp(self):
+        super().setUp()
+        self.up()
+
+    def test_첫_트랙은_트랙_탭_칸을_하나_늘린다(self):
+        before = self.s.panes_in("트랙")
+        self.assertEqual(len(before), 1)
+        r = self.track("a", "verify")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        after = self.s.panes_in("트랙")
+        self.assertEqual(len(after), 2)
+        agent = self.s.agent("a-verify")
+        self.assertIsNotNone(agent)
+        self.assertEqual(agent["tab_id"], self.s.tab_id("트랙"))
+        self.assertNotEqual(agent["pane_id"], before[0]["pane_id"], "빈 셸 칸은 그대로 두고 새 칸에 띄운다")
+
+    def test_impl은_뒤_탭에_뜬다(self):
+        r = self.track("a", "impl")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.s.agent("a-impl")["tab_id"], self.s.tab_id("뒤"))
+        self.assertEqual(len(self.s.panes_in("트랙")), 1)
+
+    def test_형식에_안_맞는_이름은_칸을_만들지_않고_2다(self):
+        before = len(self.s.panes())
+        for bad in ("Bad", "1abc", "a" * 40, "a b"):
+            with self.subTest(track=bad):
+                r = self.track(bad, "verify")
+                self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertEqual(len(self.s.panes()), before)
+
+    def test_role이_둘_밖이면_2다(self):
+        before = len(self.s.panes())
+        r = self.track("a", "conductor")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertEqual(len(self.s.panes()), before)
+
+    def test_이미_있는_이름이면_2다(self):
+        self.assertEqual(self.track("a", "verify").returncode, 0)
+        before = len(self.s.panes())
+        r = self.track("a", "verify")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertEqual(len(self.s.panes()), before)
+
+    def test_track은_신뢰_값_한_칸만_쓰고_백업을_남긴다(self):
+        original = self.s.claude_json.read_text(encoding="utf-8")
+        r = self.track("a", "verify")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        folder = os.path.realpath(str(self.s.work))
+        expected = json.loads(original)
+        expected["projects"][folder] = {"hasTrustDialogAccepted": True}
+        self.assertEqual(self.s.claude_json.read_text(encoding="utf-8"), dumps2(expected))
+        self.assertEqual(stat.S_IMODE(os.stat(self.s.claude_json).st_mode), 0o644, "원본 권한 그대로")
+        backups = sorted((self.s.state / "backup").iterdir())
+        self.assertEqual(len(backups), 1)
+        self.assertRegex(backups[0].name, BACKUP)
+        self.assertEqual(backups[0].read_text(encoding="utf-8"), original)
+        self.assertEqual(stat.S_IMODE(os.stat(backups[0]).st_mode), 0o600)
+        # 이미 신뢰인 폴더면 쓰지도 백업하지도 않는다
+        r = self.track("b", "verify")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(list((self.s.state / "backup").iterdir())), 1)
+        self.assertEqual(self.s.claude_json.read_text(encoding="utf-8"), dumps2(expected))
+
+    def test_claude_json이_깨졌으면_파일을_그대로_두고_칸은_띄우고_4다(self):
+        self.s.claude_json.write_text("{broken", encoding="utf-8")
+        r = self.track("a", "verify")
+        self.assertEqual(r.returncode, 4, r.stderr)
+        self.assertEqual(self.s.claude_json.read_text(encoding="utf-8"), "{broken")
+        backup = self.s.state / "backup"
+        self.assertEqual(list(backup.iterdir()) if backup.exists() else [], [])
+        self.assertIsNotNone(self.s.agent("a-verify"))
+
+    def test_track은_장부에_시작_줄을_쓴다(self):
+        r = self.track("a", "verify")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        starts = [l for l in self.s.ledger() if l.get("kind") == "start" and l.get("name") == "a-verify"]
+        self.assertEqual(len(starts), 1)
+        line = starts[0]
+        self.assertEqual(set(line), {"kind", "name", "track", "role", "session_id", "cwd", "pane_id", "started_at"})
+        self.assertEqual((line["track"], line["role"], line["cwd"]),
+                         ("a", "verify", os.path.realpath(str(self.s.work))))
+        self.assertRegex(line["session_id"], UUID)
+        self.assertEqual(line["pane_id"], self.s.agent("a-verify")["pane_id"])
+        self.assertIsNotNone(datetime.fromisoformat(line["started_at"]).tzinfo)
+
+    def test_track은_session_id를_claude에_넘긴다(self):
+        r = self.track("a", "verify", "--", "--model", "haiku")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        sid = next(l["session_id"] for l in self.s.ledger() if l.get("name") == "a-verify")
+        self.assertIn(f"claude --session-id {sid} --model haiku", self.s.fake_lines())
+
+
+class Given_seat가_없는_세션(unittest.TestCase):
+    def test_seat_없이_track을_부르면_2다(self):
+        s = HerdrSession(self)
+        r = s.seat("track", "a", "--role", "verify", "--cwd", str(s.work))
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertEqual(s.workspaces(), [])
+        self.assertIsNone(s.agent("a-verify"))
+
+
+class Given_herdr_칸_밖(unittest.TestCase):
+    def test_herdr_칸_밖에서_session_없이_부르면_herdr를_부르지_않고_2다(self):
+        tmp = Path(tempfile.mkdtemp(prefix="seat-nosession-")).resolve()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        log = tmp / "herdr-calls.log"
+        fake = tmp / "herdr"
+        fake.write_text(f'#!/bin/sh\necho "$@" >> "{log}"\nexit 1\n')
+        fake.chmod(0o755)
+        env = clean_env({"PATH": f"{tmp}:{os.environ.get('PATH', '')}",
+                         "SEAT_STATE_DIR": str(tmp / "state"), "SEAT_CLAUDE_JSON": str(tmp / "claude.json")})
+        for args in (["track", "a", "--role", "verify", "--cwd", str(tmp)], ["up", "--cwd", str(tmp)]):
+            with self.subTest(args=args[0]):
+                r = run_seat(args, env=env)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertTrue(r.stderr.strip(), "이유를 stderr에 쓴다")
+        self.assertFalse(log.exists(), "herdr를 한 번도 부르지 않는다")
+        self.assertFalse((tmp / "claude.json").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
