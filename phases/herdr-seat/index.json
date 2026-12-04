@@ -14,9 +14,9 @@
     {
       "step": 2,
       "name": "core-status",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 ce207ab"
+      "summary": "테스트 ce207ab · 구현 f05632a — Board 판정 코어(구간 · blocked 알림 · 시간 초과 · 지휘 쉼일 때만 넣기 · 미룸), 판정 둘 통과. 구현 선택: 되풀이 막는 직전 결과 하나 공유, logged는 비교 밖"
     },
     {
       "step": 3,
