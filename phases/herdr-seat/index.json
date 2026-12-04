@@ -22,7 +22,8 @@
       "step": 3,
       "name": "core-data",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 d1e8bd6"
     },
     {
       "step": 4,
