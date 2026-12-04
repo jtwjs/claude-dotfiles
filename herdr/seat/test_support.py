@@ -149,6 +149,8 @@ class HerdrSession:
         r = subprocess.run([HERDR, "--session", self.name, *args], env=clean_env(), capture_output=True,
                            text=True, timeout=60)
         data = parse_json(r.stdout) or parse_json(r.stderr)
+        if r.returncode == 0 and data is None and not r.stdout.strip():
+            data = {"result": {}}  # pane run · pane report-agent는 성공하면 아무것도 출력하지 않는다(실측)
         if check and (r.returncode != 0 or not isinstance(data, dict) or "result" not in data):
             raise AssertionError(f"herdr {' '.join(args)} 실패: rc={r.returncode} {r.stdout} {r.stderr}")
         return data
