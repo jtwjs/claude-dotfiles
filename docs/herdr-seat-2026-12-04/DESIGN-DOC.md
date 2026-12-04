@@ -1,6 +1,6 @@
 # herdr 지휘 자리 설계 문서
 
-> 상태: 최종본 후보 (2026-12-04). 쓴 쪽: 검증 세션. 열린 질문 7개 모두 답함 — 「9. 열린 질문과 누가 정하나」.
+> 상태: 최종본 (388b96b, 2026-12-04 사용자 승인). 쓴 쪽: 검증 세션. 세 장을 쓰다 나온 질문 2개(8 · 9번)가 「9. 열린 질문과 누가 정하나」에 더해졌다.
 
 ## 가설
 
@@ -250,11 +250,36 @@ harness    검증  idle      21분 ⏰  2시간 3분   77k
 | 5 | 장부 · 깨운 기록 파일(스키마 · 삭제) | A 파일 둘, `~/.local/state/herdr-seat/` 아래 JSON Lines: `tracks.jsonl`(띄울 때 한 줄: name · track · role · session_id · cwd · pane_id · started_at) · `wake.jsonl`(시간 초과마다 한 줄: at · 대상 · 넣음/미룸/거부 · 이유). 덧붙이기만 하고 지우지 않는다 / B 장부 없이 herdr만: 걸린 시간은 상태판이 처음 본 때부터(재시작 때 0), 토큰은 못 읽는다. 깨운 기록만 파일 / C herdr 칸 메타데이터(`report-metadata`)에 장부: herdr를 다시 켜면 사라지고, 보존은 최대 24시간이다 | A: 띄우기가 세션 ID를 적어야 토큰을 찾는다<br>→ 걸린 시간도 상태판 재시작과 상관없다<br>→ 지우지 않아 첫 주 깨운 기록이 그대로 남는다<br>→ 궁극: 사용자 결정 「첫 주는 깨운 기록을 남겨 값을 고칠 재료로」를 채운다. 대가: 파일이 조금씩 자란다(하루 수십 줄 추정) | 없음(새 코드) | 없음 || 사용자(2026-12-04): A, AI 추천 수용 |
 | 6 | 범위 넓히기: `.claude/harness.json` verify(지시문 「바꿀 파일」 밖) | A 넣는다: lint에 새 파이썬 파일 파싱, test에 `python3 -m unittest`(표준 라이브러리). 나눔 모드 판정 스크립트(테스트 통과)가 돈다 / B 안 넣는다: 새 스크립트는 lint · test 밖이다. 테스트 통과 판정이 test 명령이 없어 종료 2로 멈춰, step 판정을 손으로 한다 | A: 판정 스크립트가 돈다<br>→ 구현 세션이 테스트를 고치거나 깨도 기계가 잡는다<br>→ PR 직전 로컬 verify 한 번이 새 코드도 덮는다<br>→ 궁극: 완료 조건 「verify 출력 + 실행 증거」가 새 코드를 실제로 덮는다 | `.claude/harness.json` verify · 하네스 `tests_pass.py`(test 명령 없으면 종료 2) | 없음 | 지휘(2026-12-04): A — 레포 안 범위 넓히기, 트랙 4줄은 PR 본문에 |
 | 7 | 첫 열기 신뢰 창(보안): `seat track`이 Claude 폴더 신뢰 창에 막히면 | A 넘기지 않는다: 칸을 남기고 종료 3, 상태판이 blocked로 알린다. 새 worktree마다 사람이 한 번 누른다 / B 화면 글을 확인하고 「Yes, I trust this folder」를 누른다: 손이 안 간다. 다른 창을 신뢰 창으로 잘못 읽으면 엉뚱한 승인을 누를 수 있다 / C 띄우기 전에 `~/.claude.json`에 그 폴더 신뢰를 적는다: 전역 상태 파일을 고친다(멈출 조건 근처) | A: 폴더 신뢰는 사람이 정한다<br>→ 화면 글을 잘못 읽어 승인을 누르는 사고가 없다<br>→ 상태판 알림이 사람을 부르므로 트랙이 몰래 서 있지 않는다<br>→ 궁극: 승인 창에 막힌 트랙을 사용자가 보게 한다는 의도 안에서 보안 경계를 지킨다. 대가: 새 worktree마다 한 번 누른다 | 시험 세션 실측(신뢰 창 → blocked → `agent_not_ready`) | 지휘 실측: `claude --bg` 첫 열기가 이 창에 막힌 적 있음 || 사용자(2026-12-04, 추천과 다름: C, 이유 미기재). 조건: 그 폴더 신뢰 값 한 칸만 · 쓰기 전 백업 · 원자적으로 쓰고 다시 읽어 확인 · 실패하면 종료 코드 + blocked 경로. 이 쓰기만 전역 설정 멈춤 조건의 예외 |
+| 8 | 범위: `CLAUDE.md` 「검증」 절에 test 한 줄(지시문 「바꿀 파일」 밖 · 규칙 문서) | A 넣는다: harness.json verify와 `CLAUDE.md`가 같아 harness-doctor 검사 1(verify drift)이 조용하다. PR에 규칙 문서 diff가 생겨 「규칙 diff 없음」 직접 머지 조건을 못 채울 수 있다 / B 안 넣는다: 규칙 문서는 그대로다. 검사 1이 verify drift를 잡고, 「새 규칙만 더하고 끝내지 않는다 · 기존 위반 정리 0건까지」에 걸린다 | A: 검증 명령의 정본(harness.json)과 사람이 읽는 줄이 같다<br>→ 다음 세션이 `CLAUDE.md`만 보고도 test를 돌린다<br>→ doctor가 drift를 새로 세지 않는다<br>→ 궁극: 이 PR이 새 위반을 남기지 않는다(지시문 「금지」). 대가: 직접 머지 조건 판단이 지휘 몫이 된다 | `CLAUDE.md` 「검증」 절 · 하네스 harness-doctor §1 | 없음 | |
+| 9 | 신뢰 값 백업 보관(삭제 · 보안): `seat track`이 `~/.claude.json`을 쓰기 전에 만든 백업을 몇 개 남기나 | A 최근 5개: `~/.local/state/herdr-seat/backup/claude.json.<시각>`, 권한 600, 6번째부터 가장 오래된 것을 지운다 / B 하나만: 쓸 때마다 덮어 바로 전 상태만 남는다 / C 다 남김: 지우지 않는다. 새 worktree마다 약 250KB씩 는다 | A: 몇 번 전 상태까지 되돌릴 수 있다<br>→ 잘못 쓴 것을 한참 뒤에 알아도 되돌릴 거리가 있다<br>→ 크기는 약 1.3MB에서 멈춘다<br>→ 궁극: 신뢰 값 쓰기 예외가 `~/.claude.json`을 잃는 사고로 번지지 않게 한다. 백업에 계정 정보가 있어 권한 600으로 둔다(원본은 644) | 이 맥 `~/.claude.json` 실측(약 250KB · 권한 644) | 없음 | |
 
 ## 아주 자세히
 
+> ARCHITECTURE · ADR(ADR-001)을 쓴 뒤 검증 세션이 다시 썼다. 자세한 정본은 `ARCHITECTURE.md` · `ADR.md`다.
+
 ### 10. 상세 설계
+
+- 파일: `herdr/config.toml` · `ghostty/config.ghostty` · `herdr/seat/seat.py`(+ 테스트 둘). `sync.sh`가 앞의 셋을 `~/.config/` 아래 같은 자리로 복사한다
+- 명령: `seat.py up [--session] [--cwd] [--conductor conductor] [--timeout-min 15] [-- 지휘 claude 인자]` · `seat.py track TRACK --role verify|impl [--session] [--cwd] [--prompt] [-- 트랙 claude 인자]` · `seat.py board [--session] [--conductor] [--timeout-min] [--interval 2]`
+- 이름: 워크스페이스 `seat`, 탭 `지휘` · `트랙` · `뒤`, 에이전트 `conductor` · `<트랙>-verify` · `<트랙>-impl`(`[a-z][a-z0-9_-]{0,31}`)
+- 순서(track): 이름 확인 → 신뢰 값(백업 · 원자적 쓰기 · 다시 읽기) → 칸 고르기 · 나누기 → `agent start --session-id <uuid>` → (준비되면) `agent prompt` → 장부 시작 줄
+- 순서(board 한 번): `agent list` → 상태 구간 갱신 → 새 blocked면 알림 → 시간 초과 판정(working은 기록만, 나머지는 구간에 1번) → 지휘 idle이면 미룬 것까지 한 줄로 넣기 → 사라진 트랙은 합계 줄 → 화면 그리기
+- 깨우는 줄: `[seat] timeout herdr-verify=blocked/16m harness-impl=idle/22m`
+- 장부 줄: 시작 `{"kind":"start","name","track","role","session_id","cwd","pane_id","started_at"}` · 합계 `{"kind":"close","name","session_id","output_tokens","elapsed_s","closed_at"}`
+- 깨운 기록 줄: `{"at","kind":"delivered|deferred|failed|logged|skipped","entries":[{"name","state","minutes"}],"reason"}`. 같은 항목의 결과가 그대로면 다시 쓰지 않는다
+- 토큰: 시작 줄의 `session_id`와 `cwd`로 `~/.claude/projects/<cwd의 비영숫자를 -로>/<id>.jsonl`을 찾고, 응답 줄의 `usage.output_tokens`를 `message.id`마다 한 번 더한다. 지휘는 `timestamp`가 오늘(로컬 자정 뒤)인 응답만
+- 종료 코드: 0 성공 · 1 예상 밖 오류(track이 만든 칸은 닫음) · 2 거부(아무것도 안 바꿈) · 3 시작 중 막힘(칸 남김) · 4 신뢰 값 쓰기 실패(칸은 띄움)
 
 ### 11. 공통 관심사
 
+- 보안: `~/.claude.json` 쓰기는 `seat track`의 신뢰 값 한 칸뿐이다(사용자 승인 예외). 백업은 권한 600(보관 개수는 「9」의 9번). osascript에는 글을 인자로 넘겨 스크립트 주입을 막는다. herdr 칸 밖에서 `--session` 없이 부르면 거부해 기본 세션을 건드리지 않는다
+- 개인정보: 대화 기록은 `usage` · `timestamp` · `message.id`만 읽고 내용은 읽지 않는다. 폴더 절대 경로는 로컬 상태 폴더(`~/.local/state/herdr-seat/`)에만 쓰고 레포에는 쓰지 않는다
+- 운영: 감시는 상태판 칸이 떠 있을 때만 된다. 머리줄 시각이 멈추면 상태판이 죽은 것이다. herdr가 끊기면 머리줄에 「herdr 연결 안 됨」을 보이고 2초 뒤 다시 읽는다
+- 비용: 상태판은 2초마다 herdr CLI 한 번과, 바뀐 대화 기록만 이어 읽는다(미측정: 1시간 CPU 시간 / 시연 step). 시연의 진짜 Claude는 haiku로, 미리 승인된 3회 안에서 쓴다(설계 실측에 1회 씀)
+
 ### 12. 배포와 롤백
+
+- 배포: PR 머지 → 이 맥에서 `./sync.sh` → 받기 단계가 세 파일 diff를 보이고 [y/N] → 사람이 y → 옛 파일을 `~/.claude/backups/dotfiles-<시각>/`에 백업하고 복사
+- 적용: Ghostty는 cmd+shift+,로 다시 읽는다. herdr는 다음 서버 시작 때 읽거나, 사람이 `herdr server reload-config`를 한다(기본 세션 명령이라 트랙은 하지 않는다)
+- 롤백: 백업 폴더의 세 파일을 제자리로 복사하거나, 되돌린 커밋을 머지하고 `./sync.sh`를 다시 돌린다
+- 남는 것: 장부 · 깨운 기록 · 신뢰 값 백업은 `~/.local/state/herdr-seat/`에 남는다. 지우려면 사람이 그 폴더를 지운다
