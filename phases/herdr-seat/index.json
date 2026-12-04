@@ -78,9 +78,9 @@
     {
       "step": 11,
       "name": "input-color",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 ea62ff8 (RED 4개 실패, 통과 2개는 응답 뒤 빈 입력창 · 실측 회색 가로줄을 고친 뒤에도 지킬 성질 확인용)"
+      "summary": "테스트 ea62ff8 · 구현 1dcc9df — SGR 읽기를 _sgr_dim 하나로: ;로 나누고 : 묶음은 첫 숫자만, 38 · 48 · 58 뒤 5면 1개 · 2면 3개 건너뜀. 판정 둘 통과. 실측 화면 아홉 장(2026-12-04 셋 · 2026-12-05 여섯, 사용자 승인 haiku 4번째): 빈 입력창 · 응답 뒤 둘 → empty, 초안 · /model · ultrathink · @파일 → draft, 셸 → unknown. 남은 🟢: 콜론 색 코드 뒤에 ; 값이 같은 코드 안에 이어지면(38:2::r:g:b;2) 뒤 값을 색 값으로 먹는다 — 흐림을 놓쳐 미루는 쪽으로 틀림, 진짜 Claude는 ; 꼴만 씀(실측)"
     }
   ],
   "reviews": [
