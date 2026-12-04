@@ -1,0 +1,7 @@
+# 정본은 이 레포의 ghostty/config.ghostty, sync.sh가 받기만 해서 깐다
+# Ghostty 설정 — 2026-11-24 iTerm2에서 전환하며 iTerm2 기본 프로필 글꼴을 옮김
+# 고친 뒤 cmd+shift+, 로 다시 읽기. 전체 기본값: ghostty +show-config --default --docs
+
+# p10k 프롬프트 아이콘용 Nerd Font (iTerm2와 같은 글꼴 · 크기)
+font-family = "MesloLGS NF"
+font-size = 13
