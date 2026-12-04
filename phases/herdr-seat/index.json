@@ -21,9 +21,9 @@
     {
       "step": 3,
       "name": "core-data",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 d1e8bd6"
+      "summary": "테스트 d1e8bd6 · 구현 94b1ea0 — 토큰 세기 · 열린 트랙 · 합계 줄 · 신뢰 값 한 칸 · 백업 5개 · 80칸 그리기, 판정 둘 통과. 구현 선택: 폴더 항목이 객체가 아니면 ValueError, 깨진 JSON이면 trust_only_changed 거짓"
     },
     {
       "step": 4,
