@@ -43,7 +43,8 @@
       "step": 6,
       "name": "sync-install",
       "status": "pending",
-      "tdd": false
+      "tdd": false,
+      "summary": "기준 HEAD f378205 (tdd false)"
     },
     {
       "step": 7,
