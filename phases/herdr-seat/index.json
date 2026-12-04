@@ -36,7 +36,8 @@
       "step": 5,
       "name": "seat-board",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 63e74b0"
     },
     {
       "step": 6,
