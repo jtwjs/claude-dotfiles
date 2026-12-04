@@ -86,7 +86,8 @@
       "step": 12,
       "name": "review-fix-3",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 782d0c7 (RED 2개 실패)"
     }
   ],
   "reviews": [
