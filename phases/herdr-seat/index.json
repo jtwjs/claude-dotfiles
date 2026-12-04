@@ -79,7 +79,8 @@
       "step": 11,
       "name": "input-color",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 ea62ff8 (RED 4개 실패, 통과 2개는 응답 뒤 빈 입력창 · 실측 회색 가로줄을 고친 뒤에도 지킬 성질 확인용)"
     }
   ],
   "reviews": [
