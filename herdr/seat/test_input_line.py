@@ -174,6 +174,12 @@ class Given_색이_입혀진_입력창(GuardTest):
     def test_색_코드_안의_0은_흐림을_끄지_않는다(self):
         self.assertEqual(seat.input_state(real_screen(f"❯{NBSP}\x1b[2;38;2;100;0;0mTry \"edit\"\x1b[0m")), "empty")
 
+    def test_콜론_묶음_뒤의_값도_제대로_읽는다(self):  # Step 12(리뷰 3회차): 콜론 묶음은 통째로 한 파라미터
+        typed = f"❯{NBSP}\x1b[2mTry \x1b[48:2:2:5:22;2;0mtyped\x1b[0m"  # 흐림 → (배경색 · 흐림 · 끔) → 친 글
+        hint = f"❯{NBSP}\x1b[38:2::1:2:3;2mTry \"edit\"\x1b[0m"  # (글자색 · 흐림) → 안내 문구
+        self.assertEqual(seat.input_state(real_screen(typed)), "draft")
+        self.assertEqual(seat.input_state(real_screen(hint)), "empty")
+
 
 if __name__ == "__main__":
     unittest.main()

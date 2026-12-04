@@ -406,6 +406,17 @@ class Given_장부나_agent_목록이_깨졌을_때(GuardTest):
         loop.once(B + 4)
         self.assertEqual([n["title"] for n in self.notes()], ["승인 대기"])
 
+    def test_agent_목록_응답에_agents가_없으면_트랙을_닫지_않는다(self):  # Step 12(리뷰 3회차)
+        self.ledger_start()
+        h, loop = self.loop([cond(), ag("a-verify", "blocked", "w1:p2")])
+        h.list_result = {}  # agents 키 없음 — 종료 0 · 빈 출력도 herdr 셸이 {}로 돌려준다
+        self.assertIn("상태판 오류", loop.once(B))
+        self.assertEqual([json.loads(l)["kind"] for l in (self.state / "tracks.jsonl").read_text().splitlines()],
+                         ["start"])
+        h.list_result = None
+        loop.once(B + 2)
+        self.assertEqual([n["title"] for n in self.notes()], ["승인 대기"])
+
 
 if __name__ == "__main__":
     unittest.main()
