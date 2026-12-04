@@ -1,0 +1,49 @@
+{
+  "$comment": "harness-init 이 실제로 돌려보고 통과한 것만 채운다. 없는 키는 비워 둔다 — 지어내지 않는다.",
+  "harness": {
+    "$comment": "이 파일을 만든 플러그인 버전. harness-init 이 ${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json 의 version 으로 채우고, harness-doctor 검사 0 이 현재 플러그인과 비교해 스키마 표류를 잡는다. (2026-10-08 — 실레포 9개의 키 모양이 4종으로 갈라져 있었는데 어느 버전으로 깔렸는지 알 길이 없었다.)",
+    "version": "0.55.0"
+  },
+  "stacks": {
+    "$comment": "harness-init 이 빌드 파일로 판정한 스택 팩. 예: [{ \"pack\": \"kotlin-spring\", \"root\": \".\" }], [{ \"pack\": \"fe/nextjs\", \"root\": \".\" }]. 비어 있으면 팩 없음. kitRef 는 project-new 가 degit 한 kit 과 고정 ref(예: \"jtwjs/stack-kits/fullstack#v0.2.1\"). kit 없이 깔았으면 비운다.",
+    "packs": [],
+    "kitRef": ""
+  },
+  "git": {
+    "$comment": "baseBranch 는 harness-init 이 git symbolic-ref refs/remotes/origin/HEAD 에서 채운다. commitScope=false 면 'feat(x):' 괄호 스코프를 쓰지 않고 영역은 본문에 적는다.",
+    "baseBranch": "main",
+    "commitScope": false
+  },
+  "packageManager": "",
+  "verify": {
+    "$comment": "format 은 읽기 전용(--check 계열). 포맷 적용은 auto-format 훅이 편집 직후에 한다. 형태 둘: ① 단일 앱 — 지금처럼 키→명령 문자열, 레포 루트에서 실행. ② 앱별 — { \"<root>\": { \"format\": \"…\", \"lint\": \"…\", \"typecheck\": \"…\", \"test\": \"…\", \"build\": \"…\" } }, root 는 stacks.packs[].root 와 같은 값이고 명령은 그 폴더에서 실행한다. 앱별이면 아래 단일 앱 키 5개는 지운다(섞으면 앱별만 읽힌다). step 명령(선택): 앱(단일 앱이면 여기)에 \"$step\": { \"test\": \"vitest run --changed {since}\" } 처럼 두면 바뀐 부분만 돈다. {since} 자리에 커밋이 들어가고, 명령이 그 뒤 바뀐 파일로 영향받은 테스트만 고른다(하네스 레포 ADR-025): 리뷰 · 트랙 작업 · 테스트 통과 판정(skills/sdd/scripts/tests_pass.py)은 {since} 에 브랜치 시작점(git merge-base HEAD origin/<base>)을 채워 바꾼 부분만 돌리고, 전체 test 는 PR CI 가 한 번 돈다(CI 가 없으면 PR 직전 로컬 1번). 테스트 도구가 바뀐 파일로 고르지 못하면 레포가 「바뀐 파일 → 테스트 묶음」 표와 고르는 스크립트를 두고 이 명령이 부른다. 표에 없는 파일이 바뀌면 전체를 돌고, 새 테스트 묶음을 더할 때 표에 한 줄을 같이 쓴다. $step 이 없으면 어디서나 전체 test 를 돈다.",
+    "format": "",
+    "lint": "bash -n sync.sh claude/statusline-*.sh claude/bin/daily-hub && python3 -I -c \"import ast,sys;[ast.parse(open(f).read(),f) for f in sys.argv[1:]]\" claude/statusline-*.py && find . -name \"*.json\" -not -path \"./.git/*\" -print0 | xargs -0 -n1 jq empty",
+    "typecheck": "",
+    "test": "",
+    "build": ""
+  },
+  "test": {
+    "$comment": "bddAlias 가 false 면 검증 세션·test-writer 는 별칭 파일을 심지 않고 중첩 describe 로 3계층을 만든다.",
+    "runner": "",
+    "bddAlias": false
+  },
+  "ci": {
+    "$comment": "test 게이트가 없으면 'deferred'. 비워 두지 말고 deferred 라고 적어야 매번 보고된다.",
+    "test": "deferred"
+  },
+  "tdd": {
+    "$comment": "exclude 는 .claude/rules/testing.md §0 과 같은 내용을 가리켜야 한다. 어긋나면 막는 것과 적힌 것이 달라진다.",
+    "enabled": false,
+    "include": [],
+    "exclude": []
+  },
+  "review": {
+    "$comment": "gatePaths 는 sdd-review 가 code-reviewer 를 부르는 조건 하나(변경이 여기 닿으면 부른다). 계약(API 스키마)·마이그레이션·권한 경로 glob 목록, 예: [\"server/src/main/resources/openapi/**\", \"**/db/migration/**\"]. 비어 있으면 검증 세션이 판단하고 이유를 남긴다.",
+    "gatePaths": []
+  },
+  "release": {
+    "$comment": "null 이면 changeset 스킬이 스스로 skip 한다.",
+    "tool": null
+  }
+}
