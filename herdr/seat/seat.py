@@ -430,6 +430,23 @@ _ESC_RE = re.compile(r"\x1b(?:\[([0-9;:?]*)([@-~])|\][^\x07\x1b]*(?:\x07|\x1b\\)
 _RULE_RE = re.compile(r"─{3,}")
 
 
+def _sgr_dim(params: str, dim: bool) -> bool:
+    """SGR 파라미터를 읽어 흐림 여부를 돌려준다. 색 지정(38 · 48 · 58) 안의 숫자는 흐림 판정에 쓰지 않는다."""
+    parts = [p.split(":", 1)[0] for p in params.split(";")]  # : 묶음은 첫 숫자만
+    i = 0
+    while i < len(parts):
+        p = parts[i]
+        if p in ("38", "48", "58") and i + 1 < len(parts):
+            i += {"5": 3, "2": 5}.get(parts[i + 1], 1)  # 5;n · 2;r;g;b 를 건너뛴다
+            continue
+        if p in ("", "0", "22"):
+            dim = False
+        elif p == "2":
+            dim = True
+        i += 1
+    return dim
+
+
 def _cells(raw: str, dim: bool) -> Tuple[List[Tuple[str, bool]], bool]:
     """한 줄의 보이는 글자와 흐림 여부. SGR 2로 흐림을 켜고 0 · 22(또는 빈 SGR)로 끈다."""
     out: List[Tuple[str, bool]] = []
@@ -438,11 +455,7 @@ def _cells(raw: str, dim: bool) -> Tuple[List[Tuple[str, bool]], bool]:
         out += [(c, dim) for c in raw[pos:m.start()] if c != "\r"]
         pos = m.end()
         if m.group(2) == "m":
-            for p in (m.group(1) or "0").replace(":", ";").split(";"):
-                if p in ("", "0", "22"):
-                    dim = False
-                elif p == "2":
-                    dim = True
+            dim = _sgr_dim(m.group(1) or "", dim)
     out += [(c, dim) for c in raw[pos:] if c != "\r"]
     return out, dim
 
