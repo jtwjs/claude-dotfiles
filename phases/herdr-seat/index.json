@@ -4,12 +4,49 @@
   "docs": "docs/herdr-seat-2026-12-04",
   "after": [],
   "steps": [
-    { "step": 1, "name": "config-files", "status": "pending", "tdd": true },
-    { "step": 2, "name": "core-status", "status": "pending", "tdd": true },
-    { "step": 3, "name": "core-data", "status": "pending", "tdd": true },
-    { "step": 4, "name": "seat-up-track", "status": "pending", "tdd": true },
-    { "step": 5, "name": "seat-board", "status": "pending", "tdd": true },
-    { "step": 6, "name": "sync-install", "status": "pending", "tdd": false },
-    { "step": 7, "name": "demo-measure", "status": "pending", "tdd": false, "kind": "measure" }
+    {
+      "step": 1,
+      "name": "config-files",
+      "status": "pending",
+      "tdd": true,
+      "summary": "테스트 3cf4c7d"
+    },
+    {
+      "step": 2,
+      "name": "core-status",
+      "status": "pending",
+      "tdd": true
+    },
+    {
+      "step": 3,
+      "name": "core-data",
+      "status": "pending",
+      "tdd": true
+    },
+    {
+      "step": 4,
+      "name": "seat-up-track",
+      "status": "pending",
+      "tdd": true
+    },
+    {
+      "step": 5,
+      "name": "seat-board",
+      "status": "pending",
+      "tdd": true
+    },
+    {
+      "step": 6,
+      "name": "sync-install",
+      "status": "pending",
+      "tdd": false
+    },
+    {
+      "step": 7,
+      "name": "demo-measure",
+      "status": "pending",
+      "tdd": false,
+      "kind": "measure"
+    }
   ]
 }
