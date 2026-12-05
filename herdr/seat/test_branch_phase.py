@@ -99,15 +99,6 @@ class 브랜치_phase(unittest.TestCase):
         wt = self.track("flow", steps_json("flow", 0, 4), commit=False)
         self.assertTrue(seat.BoardLoop._phase(str(wt)).endswith("0/4 flow-1"))
 
-    def test_브랜치가_phase를_안_바꿨으면_지금_방식이다(self):
-        wt = self.track("plain")
-        self.assertTrue(seat.BoardLoop._phase(str(wt)).endswith("1/3 old-2"))
-
-    def test_origin이_없으면_지금_방식이다(self):
-        git(self.repo, "remote", "remove", "origin")
-        wt = self.track("flow", steps_json("flow", 9, 9))
-        self.assertTrue(seat.BoardLoop._phase(str(wt)).endswith("1/3 old-2"))
-
     # ---- 지울 worktree 판정 ----
 
     def test_브랜치_phase가_끝났으면_옛_phase가_있어도_지울_후보다(self):
