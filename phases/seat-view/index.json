@@ -99,9 +99,9 @@
     {
       "step": 12,
       "name": "viewer-app",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 b7cc04a"
+      "summary": "테스트 b7cc04a · 재판정 테스트 55c8a88 · 구현 a7a2035 — 보는 칸 앱 틀: seat.py view(원시 모드 · 대체 화면, 끝날 때 되돌림), Finn 차례 탭(멈춤 질문 → 질문 → 승인 → PR, 고른 질문의 선택지 · 추천 · 이유 · 답 줄, 새 표시), 설계서 탭(질문 doc 또는 열린 트랙 최신 DESIGN-DOC 원문), seat up 아래 칸에 view. 재판정: 구현 세션이 pty 도우미의 macOS 오류 셋을 지적 → 검증 세션이 둘 재현(끝난 뒤 slave ENOTTY · PENDIN 비트) · 도우미를 고침(제어 터미널 안 잡음 · PENDIN 뺌 · close가 master를 비움). 판정: 구현 커밋은 seat.py만 바꿈(테스트 무변경), tests_unchanged 55c8a88은 뒤 커밋의 .claude/harness.json(검증 세션 몫) 때문에 1. tests_pass 통과 — step 테스트 200개 111초(이전 전체 228개 344.6초). 시험 세션 보는 칸 첫 줄: 「[Finn 차례]  설계서 … Tab 바꿈 · Enter 근거」. 구현 선택: 키 대기 0.5초 · Esc 판정 0.05초 · TCSANOW · 고른 항목은 열쇠로 따라감 · ask가 없으면 「질문 파일에 아직 이 질문이 없다」 · Ctrl-C도 끝냄"
     },
     {
       "step": 13,
