@@ -955,6 +955,65 @@ def link_threads(projects: List[dict], tracks: List[dict]) -> Dict[str, str]:
     return out
 
 
+# ---- 최근 일 · 릴리스 재료 (입출력 없음) ----
+
+def count_newer(shas: List[str], sha: Optional[str]) -> Optional[int]:
+    """최신부터 늘어선 sha 목록에서 sha(같은 것)의 자리 = 그보다 새 커밋 수. 없거나 sha가 None이면 None."""
+    if sha is None or sha not in shas:
+        return None
+    return shas.index(sha)
+
+
+def _name_role(name: str) -> Tuple[str, Optional[str]]:
+    """칸 이름 <트랙>-verify|impl → (트랙, 역할 글). 역할이 없으면 (이름, None)."""
+    for role, label in _ROLE_LABEL.items():
+        if name.endswith("-" + role):
+            return name[:-len(role) - 1], label
+    return name, None
+
+
+def recent_lines(wakes, ledger, merged, prefixes, n: int = 6) -> List[dict]:
+    """깨움 기록 · 장부 · 머지 목록 → {at, text} 시각 순(같은 시각은 들어온 순) 마지막 n개. 시각을 못 읽는 줄은 건너뛴다."""
+    rows: List[Tuple[float, str]] = []
+
+    def who(name) -> str:
+        track, role = _name_role(str(name or ""))
+        return " ".join(x for x in (_short_track(track, prefixes), role) if x)
+
+    for w in wakes or []:
+        if not isinstance(w, dict) or w.get("kind") != "delivered":
+            continue
+        at = _epoch_of(w.get("at"))
+        if at is None:
+            continue
+        if w.get("wake") == "cleanup":
+            rows.append((at, f"정리 깨움 {w.get('repo')} {os.path.basename(str(w.get('path') or '').rstrip('/'))}"))
+            continue
+        if "wake" in w or not isinstance(w.get("entries"), list):
+            continue
+        for e in w["entries"]:
+            if isinstance(e, dict):
+                rows.append((at, f"깨움 {who(e.get('name'))} {e.get('state')} {e.get('minutes', 0)}분"))
+    for r in ledger or []:
+        if not isinstance(r, dict):
+            continue
+        if r.get("kind") == "start" and r.get("role") in _ROLE_LABEL:
+            at = _epoch_of(r.get("started_at"))
+            if at is not None:
+                short = _short_track(str(r.get("track") or _name_role(str(r.get("name") or ""))[0]), prefixes)
+                rows.append((at, f"시작 {short} {_ROLE_LABEL[r['role']]}"))
+        elif r.get("kind") == "close":
+            at = _epoch_of(r.get("closed_at"))
+            if at is not None:
+                rows.append((at, f"닫힘 {who(r.get('name'))} {fmt_elapsed(r.get('elapsed_s'))}"))
+    for m in merged or []:
+        at = m.get("merged_at") if isinstance(m, dict) else None
+        if isinstance(at, (int, float)) and not isinstance(at, bool):
+            rows.append((float(at), f"머지 {m.get('repo')}#{m.get('number')} {m.get('title')}"))
+    rows.sort(key=lambda x: x[0])  # 안정 정렬: 같은 시각은 들어온 순
+    return [{"at": at, "text": text} for at, text in rows[-n:]] if n > 0 else []
+
+
 # ---- 지휘 입력 줄 판정 (입출력 없음) ----
 
 _ESC_RE = re.compile(r"\x1b(?:\[([0-9;:?]*)([@-~])|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
@@ -1453,9 +1512,7 @@ class BoardLoop:
             try:
                 self._gh = gh_scan(conf, prev, now)
             except Exception:  # noqa: BLE001 — 뒤 조회가 죽어도 상태판은 돈다. 실패로 보인다
-                p = prev or {}
-                self._gh = {"ok": False, "last_ok": p.get("last_ok"), "prs": p.get("prs") or [],
-                            "candidates": p.get("candidates") or []}
+                self._gh = _gh_failed(prev)
 
         self._gh_thread = threading.Thread(target=run, daemon=True)
         self._gh_thread.start()
@@ -1774,6 +1831,7 @@ class BoardLoop:
         threads: List[dict] = []
         decisions = 0
         midnight = local_midnight(now)
+        merged = [m for m in gh.get("merged") or [] if isinstance(m, dict)]
         for pname, p in visible:
             for th in p.get("threads") or []:
                 tid = str(th.get("id"))
@@ -1815,7 +1873,12 @@ class BoardLoop:
             "finn": finn,
             "tracks": tracks,
             "threads": threads,
-            "done_today": {"decisions": decisions, "merges": 0},
+            "done_today": {"decisions": decisions,
+                           "merges": sum(1 for m in merged if m.get("merged_at", 0) >= midnight)},
+            "recent": recent_lines(_json_lines(_read_lines(self.wake_path)), _json_lines(ledger), merged, prefixes),
+            "vault": gh.get("vault") or {"ahead": None},
+            "harness": {"unreleased": (gh.get("harness") or {}).get("unreleased"), "installed": harness_installed()},
+            "dotfiles": gh.get("dotfiles") or {"behind": None},
             "inbox": {"ok": inbox["ok"], "url": inbox["url"]},
             "cleanup": cleanup,
             "gh": {"ok": gh.get("ok", True), "last_ok": gh.get("last_ok")},
@@ -1970,18 +2033,35 @@ def track_phase(cwd) -> dict:
 
 
 def gh_scan(conf: dict, prev: Optional[dict], now: float) -> dict:
-    """머지 대기 PR과 지울 worktree 후보. gh가 하나라도 실패하면 이전 값을 그대로 두고 ok=False."""
-    prs: List[dict] = []
+    """지울 worktree 후보 · 머지 목록 · 하네스 릴리스 · dotfiles sync · 볼트.
+    gh가 하나라도 실패하면 이전 값을 그대로 두고 ok=False(하네스 · dotfiles 커밋 조회 실패는 그 칸만 None)."""
     candidates: List[dict] = []
+    merged_all: List[dict] = []
+    harness: Dict[str, Optional[int]] = {"unreleased": None}
+    dotfiles: Dict[str, Optional[int]] = {"behind": None}
     try:
         for repo in conf.get("repos") or []:
             porcelain = _run(["git", "-C", repo, "worktree", "list", "--porcelain"])
             if porcelain is None:
                 continue  # git이 실패한 레포만 건너뛴다
             name = os.path.basename(repo.rstrip("/"))
-            for pr in _gh_json(["pr", "list", "--state", "open", "--json", "number,title,isDraft,headRefName"], repo):
-                if isinstance(pr, dict) and not pr.get("isDraft"):
-                    prs.append({"repo": name, "number": pr.get("number"), "title": pr.get("title")})
+            for pr in _gh_json(["pr", "list", "--state", "merged", "--limit", "10", "--json", "number,title,mergedAt"],
+                               repo):
+                at = _utc_epoch(pr.get("mergedAt")) if isinstance(pr, dict) else None
+                if at is not None:
+                    merged_all.append({"repo": name, "number": pr.get("number"), "title": pr.get("title"),
+                                       "merged_at": at})
+            if name == "claude-harness":
+                release = _commit_shas(["api", "repos/{owner}/{repo}/commits?path=plugins/claude-harness/"
+                                               ".claude-plugin/plugin.json&per_page=1"], repo)
+                shas = _commit_shas(["api", "repos/{owner}/{repo}/commits?per_page=100"], repo)
+                if release and shas is not None:
+                    harness = {"unreleased": count_newer(shas, release[0])}
+            elif name == "claude-dotfiles":
+                shas = _commit_shas(["api", "repos/{owner}/{repo}/commits?per_page=100"], repo)
+                head = _run(["git", "--no-optional-locks", "-C", repo, "rev-parse", "HEAD"])
+                if shas is not None and head:
+                    dotfiles = {"behind": count_newer(shas, head.strip())}
             worktrees = parse_worktrees(porcelain)
             for w in worktrees:
                 w["path"] = os.path.realpath(w["path"])
@@ -2011,10 +2091,43 @@ def gh_scan(conf: dict, prev: Optional[dict], now: float) -> dict:
             for w in cleanup_candidates(worktrees, merged, dirty, conf.get("seat") or "", frozenset(unfinished)):
                 candidates.append({"repo": name, "path": w["path"], "head": w.get("head")})
     except _GhFailed:
-        prev = prev or {}
-        return {"ok": False, "last_ok": prev.get("last_ok"), "prs": prev.get("prs") or [],
-                "candidates": prev.get("candidates") or []}
-    return {"ok": True, "last_ok": now, "prs": prs, "candidates": candidates}
+        return _gh_failed(prev)
+    ahead = None
+    if conf.get("vault"):
+        out = _run(["git", "--no-optional-locks", "-C", conf["vault"], "rev-list", "--count", "@{u}..HEAD"])
+        ahead = int(out.strip()) if out and out.strip().isdigit() else None
+    merged_all.sort(key=lambda m: m["merged_at"], reverse=True)
+    return {"ok": True, "last_ok": now, "candidates": candidates, "merged": merged_all, "harness": harness,
+            "dotfiles": dotfiles, "vault": {"ahead": ahead}}
+
+
+def _gh_failed(prev: Optional[dict]) -> dict:
+    """gh 실패 바퀴의 결과: 지난 값을 그대로, 없으면 빈 값."""
+    prev = prev or {}
+    return {"ok": False, "last_ok": prev.get("last_ok"), "candidates": prev.get("candidates") or [],
+            "merged": prev.get("merged") or [], "harness": prev.get("harness") or {"unreleased": None},
+            "dotfiles": prev.get("dotfiles") or {"behind": None}, "vault": prev.get("vault") or {"ahead": None}}
+
+
+def _commit_shas(args: List[str], cwd: str) -> Optional[List[str]]:
+    """gh api 커밋 목록 → sha 목록(최신부터). 실패면 None."""
+    try:
+        rows = _gh_json(args, cwd)
+    except _GhFailed:
+        return None
+    return [str(r.get("sha")) for r in rows if isinstance(r, dict) and r.get("sha")]
+
+
+def harness_installed() -> Optional[str]:
+    """설치된 하네스 플러그인 버전(플러그인 목록 첫 항목). 못 읽으면 None."""
+    path = os.environ.get("SEAT_PLUGINS_JSON") or os.path.expanduser("~/.claude/plugins/installed_plugins.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        version = data["plugins"]["claude-harness@jtwjs-plugins"][0]["version"]
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        return None
+    return version if isinstance(version, str) else None
 
 
 def _ps_rows() -> List[Tuple[int, int, str]]:
