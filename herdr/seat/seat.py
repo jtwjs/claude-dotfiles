@@ -643,6 +643,18 @@ def _panel_head(left: str, right: str, width: int) -> str:
     return left
 
 
+def wait_age(minutes) -> str:
+    """기다린 분 → 「n분」(60 미만) · 「n시간」(하루 미만) · 「n일」. 모두 버림. 음수 · 숫자 아님은 「0분」."""
+    if isinstance(minutes, bool) or not isinstance(minutes, (int, float)) or minutes < 0:
+        return "0분"
+    m = int(minutes)
+    if m < 60:
+        return f"{m}분"
+    if m < 1440:
+        return f"{m // 60}시간"
+    return f"{m // 1440}일"
+
+
 def render_panel(model: dict, width: int, rows: int, now: float) -> Tuple[List[str], List[Optional[str]]]:
     """board.json 모형 → (오른쪽 칸 줄들, 번호 [n]마다 스레드 id 또는 None). 줄 수는 rows 이하.
     Finn 차례 → 볼트와 릴리스 → 최근 일 순으로 쌓고, 넘치면 뒤부터 자른다."""
@@ -668,8 +680,9 @@ def render_panel(model: dict, width: int, rows: int, now: float) -> Tuple[List[s
         qs = [f for f in items if f.get("kind") == "question"]
         if qs:
             since = qs[0].get("since")
-            mins = int((now - since) // 60) if isinstance(since, (int, float)) else 0
-            out.append(f"❓ {_plain(qs[0].get('prompt'))} · {mins}분" + (f" 외 {len(qs) - 1}" if len(qs) > 1 else ""))
+            mins = (now - since) // 60 if isinstance(since, (int, float)) and not isinstance(since, bool) else 0
+            out.append(f"❓ {_plain(qs[0].get('prompt'))} · {wait_age(mins)}"
+                       + (f" 외 {len(qs) - 1}" if len(qs) > 1 else ""))
         for f in items:
             if f.get("kind") == "doc":
                 n = f.get("open") or 0
@@ -679,7 +692,7 @@ def render_panel(model: dict, width: int, rows: int, now: float) -> Tuple[List[s
                 out.append(f"🔀 {_plain(f.get('ref'))} {_plain(f.get('title'))}")
         for f in items:
             if f.get("kind") == "blocked":
-                out.append(f"❗ 승인 창 · {f.get('minutes', 0)}분")
+                out.append(f"❗ 승인 창 · {wait_age(f.get('minutes', 0))}")
         return out
 
     def add_row(first: str, marks: List[str], thread: Optional[str]) -> None:
@@ -1108,6 +1121,27 @@ def count_newer(shas: List[str], sha: Optional[str]) -> Optional[int]:
     if sha is None or sha not in shas:
         return None
     return shas.index(sha)
+
+
+def count_first_parent(commits, sha: Optional[str]) -> Optional[int]:
+    """gh api 커밋 목록(최신부터, 항목마다 sha · parents)에서 첫 항목부터 첫 부모를 따라 sha까지 걸음 수.
+    머지 커밋 하나가 데려온 브랜치 커밋은 세지 않는다. sha가 None · 빈 목록 · 목록 밖 · 꼴이 틀림 · 고리면 None."""
+    if sha is None or not isinstance(commits, list) or not commits:
+        return None
+    by_sha = {c.get("sha"): c for c in commits if isinstance(c, dict) and c.get("sha")}
+    cur = commits[0]
+    for steps in range(len(commits)):  # 걸음 수를 목록 길이로 막는다(고리에서 끝없이 돌지 않게)
+        if not isinstance(cur, dict):
+            return None
+        if cur.get("sha") == sha:
+            return steps
+        parents = cur.get("parents")
+        first = parents[0] if isinstance(parents, list) and parents else None
+        nxt = first.get("sha") if isinstance(first, dict) else None
+        if not nxt or nxt not in by_sha:
+            return None
+        cur = by_sha[nxt]
+    return None
 
 
 def _name_role(name: str) -> Tuple[str, Optional[str]]:
@@ -2194,9 +2228,9 @@ def gh_scan(conf: dict, prev: Optional[dict], now: float) -> dict:
             if name == "claude-harness":
                 release = _commit_shas(["api", "repos/{owner}/{repo}/commits?path=plugins/claude-harness/"
                                                ".claude-plugin/plugin.json&per_page=1"], repo)
-                shas = _commit_shas(["api", "repos/{owner}/{repo}/commits?per_page=100"], repo)
-                if release and shas is not None:
-                    harness = {"unreleased": count_newer(shas, release[0])}
+                commits = _commit_rows(["api", "repos/{owner}/{repo}/commits?per_page=100"], repo)
+                if release and commits is not None:
+                    harness = {"unreleased": count_first_parent(commits, release[0])}
             elif name == "claude-dotfiles":
                 shas = _commit_shas(["api", "repos/{owner}/{repo}/commits?per_page=100"], repo)
                 head = _run(["git", "--no-optional-locks", "-C", repo, "rev-parse", "HEAD"])
@@ -2249,11 +2283,18 @@ def _gh_failed(prev: Optional[dict]) -> dict:
             "dotfiles": prev.get("dotfiles") or {"behind": None}, "vault": prev.get("vault") or {"ahead": None}}
 
 
+def _commit_rows(args: List[str], cwd: str) -> Optional[list]:
+    """gh api 커밋 목록 원래 꼴(최신부터). 실패면 None."""
+    try:
+        return _gh_json(args, cwd)
+    except _GhFailed:
+        return None
+
+
 def _commit_shas(args: List[str], cwd: str) -> Optional[List[str]]:
     """gh api 커밋 목록 → sha 목록(최신부터). 실패면 None."""
-    try:
-        rows = _gh_json(args, cwd)
-    except _GhFailed:
+    rows = _commit_rows(args, cwd)
+    if rows is None:
         return None
     return [str(r.get("sha")) for r in rows if isinstance(r, dict) and r.get("sha")]
 
