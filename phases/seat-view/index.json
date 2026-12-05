@@ -15,7 +15,8 @@
       "step": 2,
       "name": "board-render",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 a277908"
     },
     {
       "step": 3,
