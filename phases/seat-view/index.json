@@ -64,7 +64,8 @@
       "step": 9,
       "name": "herdr-skill-sync",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 1e27178"
     },
     {
       "step": 10,
