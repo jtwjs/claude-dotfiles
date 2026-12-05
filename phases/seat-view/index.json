@@ -22,7 +22,8 @@
       "step": 3,
       "name": "board-rules",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 c429e5c"
     },
     {
       "step": 4,
