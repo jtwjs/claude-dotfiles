@@ -6,6 +6,7 @@
     "claude-harness@jtwjs-plugins": true,
     "claude-md-management@claude-plugins-official": true,
     "jtwjs-desk@jtwjs-local": true,
+    "plannotator-run@plannotator": true,
     "plannotator@plannotator": true,
     "postman@claude-plugins-official": false,
     "swift-lsp@claude-plugins-official": false,
@@ -114,10 +115,11 @@
     },
     "claude-opus-5-5": {
       "autoCompactWindow": 400000,
-      "effortLevel": "medium"
+      "effortLevel": "high"
     },
     "claude-sonnet-5-5": {
-      "autoCompactWindow": 200000
+      "autoCompactWindow": 200000,
+      "effortLevel": "high"
     }
   },
   "outputStyle": "finn-brief",
