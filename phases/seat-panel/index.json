@@ -49,15 +49,16 @@
     {
       "step": 7,
       "name": "board-inbox-loop",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 425bdda"
+      "summary": "테스트 425bdda · 구현 34c6d40 · 테스트 고침 9db622b(검증 쪽: 트랙 열리기 전 바퀴를 잡던 경합) · 답 대기 · blocked-hold · 결정 대기 알림 · board.json 새 꼴"
     },
     {
       "step": 8,
       "name": "gh-extras",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 3feb219"
     },
     {
       "step": 9,
