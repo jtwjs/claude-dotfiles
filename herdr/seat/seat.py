@@ -112,11 +112,18 @@ class Board:
         conductor_status = None
         seen = set()
         track_of = track_of or {}
-        busy: Dict[str, set] = {}  # 트랙 → 이 바퀴 working인 칸 키
+        # 트랙 → 이 바퀴 working인 칸 키. working이 timeout_s를 넘은 칸은 멈췄을 수 있어 세지 않는다:
+        # 기다리는 칸은 그때부터 다시 재서, working에 걸린 트랙도 timeout_s 두 배에는 깨운다
+        busy: Dict[str, set] = {}
         for agent in agents:
-            tr = track_of.get(_key(agent))
-            if tr is not None and agent.get("name") != self.conductor and _status(agent) == "working":
-                busy.setdefault(tr, set()).add(_key(agent))
+            k = _key(agent)
+            tr = track_of.get(k)
+            if tr is None or agent.get("name") == self.conductor or _status(agent) != "working":
+                continue
+            prev = self._segments.get(k)
+            started = prev.start if prev is not None and prev.status == "working" else now
+            if now - started < self.timeout_s:
+                busy.setdefault(tr, set()).add(k)
 
         for agent in agents:
             if agent.get("name") == self.conductor:
@@ -142,7 +149,7 @@ class Board:
             if was_busy and not sib_busy:
                 free_at = now
             self._sibling[key] = (sib_busy, free_at)
-            if free_at is not None:
+            if free_at is not None and status in ("idle", "done", "unknown"):  # 기다리는 칸만 다시 잰다
                 restart = free_at if restart is None else max(restart, free_at)
             if seg.timed_out and restart is not None and seg.timed_out_at is not None and restart > seg.timed_out_at:
                 seg.timed_out = False  # 답이 시간 초과 뒤에 왔으면 답 시각부터 다시 잰다
@@ -1709,6 +1716,7 @@ def gh_scan(conf: dict, prev: Optional[dict], now: float) -> dict:
             for line in (refs or "").splitlines():
                 local, _, up = line.partition("\t")
                 upstream[local] = up
+            main_branch = next((w["branch"] for w in worktrees if w["main"]), None)
             merged: Dict[str, str] = {}
             dirty = set()
             unfinished = set()
@@ -1716,6 +1724,8 @@ def gh_scan(conf: dict, prev: Optional[dict], now: float) -> dict:
                 if w["main"] or not w["branch"]:
                     continue
                 head = head_branch(w["branch"], upstream.get(w["branch"]))
+                if head == main_branch:  # branch.autoSetupMerge면 origin/main에서 딴 브랜치의 upstream이 main이다
+                    head = w["branch"]
                 got = _gh_json(["pr", "list", "--head", head, "--state", "merged",
                                 "--json", "number,headRefOid,mergedAt", "--limit", "1"], repo)
                 if got and isinstance(got[0], dict) and got[0].get("headRefOid"):

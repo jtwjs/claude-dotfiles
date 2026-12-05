@@ -298,6 +298,12 @@ class upstream_이름으로_찾기(TmpCase):
         git(self.repo, "config", "branch.local-x.remote", "origin")
         git(self.repo, "config", "branch.local-x.merge", "refs/heads/f/remote-x")
         head_p = add_worktree(self.repo, self.plain, "f/plain")
+        self.based = self.tmp / "demo-based"
+        head_b = add_worktree(self.repo, self.based, "f/based")
+        git(self.repo, "config", "branch.f/based.remote", "origin")
+        git(self.repo, "config", "branch.f/based.merge", "refs/heads/main")  # branch.autoSetupMerge=true 꼴
+        self.gh.answer_merged("demo", "f/based", [{"number": 32, "headRefOid": head_b,
+                                                    "mergedAt": "2026-12-05T01:00:00Z"}])
         self.gh.answer_merged("demo", "f/remote-x", [{"number": 30, "headRefOid": head_r,
                                                        "mergedAt": "2026-12-05T01:00:00Z"}])
         self.gh.answer_merged("demo", "f/plain", [{"number": 31, "headRefOid": head_p,
@@ -310,9 +316,10 @@ class upstream_이름으로_찾기(TmpCase):
         r = seat.gh_scan(self.conf, None, NOW)
         self.assertIs(r["ok"], True)
         self.assertEqual(sorted(real(c["path"]) for c in r["candidates"]),
-                         sorted([real(self.renamed), real(self.plain)]))
+                         sorted([real(self.renamed), real(self.plain), real(self.based)]))
         heads_asked = [c["args"][c["args"].index("--head") + 1] for c in self.gh.calls() if "--head" in c["args"]]
-        self.assertEqual(sorted(heads_asked), ["f/plain", "f/remote-x"])
+        self.assertEqual(sorted(heads_asked), ["f/based", "f/plain", "f/remote-x"],
+                         "upstream이 주 worktree 브랜치(main)면 로컬 이름으로 묻는다")
 
 
 if __name__ == "__main__":

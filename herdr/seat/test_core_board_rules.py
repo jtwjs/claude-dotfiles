@@ -173,6 +173,14 @@ class 같은_트랙_다른_칸이_일하는_동안(unittest.TestCase):
         t = self.tick(b, "working", "idle", B + TIMEOUT, track_of=None)
         self.assertEqual(t.prompt_line, f"[seat] timeout {IMPL}=idle/15m")
 
+    def test_다른_칸이_working에_걸려도_그_칸이_15분을_넘으면_그때부터_다시_재서_깨운다(self):
+        b = seat.Board("c", timeout_s=TIMEOUT)
+        self.tick(b, "working", "idle", B)
+        self.assertIsNone(self.tick(b, "working", "idle", B + TIMEOUT).prompt_line)
+        self.assertIsNone(self.tick(b, "working", "idle", B + 2 * TIMEOUT - 1).prompt_line)
+        t = self.tick(b, "working", "idle", B + 2 * TIMEOUT)
+        self.assertEqual(t.prompt_line, f"[seat] timeout {IMPL}=idle/30m")
+
     def test_다른_칸이_working이어도_자기가_working이면_15분에_기록만_남긴다(self):
         b = seat.Board("c", timeout_s=TIMEOUT)
         self.tick(b, "working", "working", B)
