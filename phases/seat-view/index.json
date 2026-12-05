@@ -43,7 +43,8 @@
       "step": 6,
       "name": "board-loop-questions",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 fa041bc"
     },
     {
       "step": 7,
