@@ -15,7 +15,8 @@
       "step": 2,
       "name": "drop-question-file",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 c02afc7"
     },
     {
       "step": 3,
