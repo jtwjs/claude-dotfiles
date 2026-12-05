@@ -56,15 +56,16 @@
     {
       "step": 8,
       "name": "gh-extras",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 3feb219"
+      "summary": "테스트 3feb219 · 구현 7406b0b · 머지 목록 · 하네스 릴리스 · dotfiles · 볼트 · 설치본 · 최근 일"
     },
     {
       "step": 9,
       "name": "panel-render",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 f83c2de"
     },
     {
       "step": 10,
