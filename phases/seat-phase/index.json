@@ -16,9 +16,9 @@
     {
       "step": 2,
       "name": "review-pr",
-      "status": "pending",
+      "status": "completed",
       "tdd": false,
-      "summary": ""
+      "summary": "code-reviewer 한 번: 🔴 비ASCII phase 이름이 quotePath로 빠져 안 끝난 worktree가 후보가 됨 → -z로 고침(RED 확인 뒤 통과). 🟡 머지 커밋 · origin/HEAD 없음은 안 끝남 쪽으로 남아 그대로 둠"
     }
   ]
 }

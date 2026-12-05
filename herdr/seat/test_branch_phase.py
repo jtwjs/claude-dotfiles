@@ -121,6 +121,17 @@ class 브랜치_phase(unittest.TestCase):
         self.merged(wt, 32)
         self.assertEqual(self.candidates(), [])
 
+    def test_한글_이름_phase가_안_끝났으면_지울_후보가_아니다(self):
+        """core.quotePath 기본값이면 git이 비ASCII 경로를 따옴표 · 8진수로 내보낸다(리뷰 지적)."""
+        wt = self.track("flow", steps_json("flow", 9, 9))
+        write_phase(wt, "한글 단계", steps_json("ko", 1, 5))
+        git(wt, "add", "phases")
+        git(wt, "commit", "-q", "-m", "ko phase")
+        self.merged(wt, 35)
+        self.squash_into_main(wt)
+        self.assertEqual(self.candidates(), [])
+        self.assertTrue(seat.BoardLoop._phase(str(wt)).endswith("1/5 ko-2"))
+
     def test_브랜치가_phase를_안_바꿨으면_옛_phase_때문에_지울_후보가_아니다(self):
         wt = self.track("plain")
         self.merged(wt, 33)

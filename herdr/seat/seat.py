@@ -1689,13 +1689,14 @@ def branch_phase_names(path: str) -> Optional[set]:
     base = _run(git + ["merge-base", "HEAD", "origin/HEAD"])
     if base is None or not base.strip():
         return None
-    changed = _run(git + ["diff", "--name-only", base.strip(), "--", "phases"])
-    untracked = _run(git + ["ls-files", "--others", "--exclude-standard", "--", "phases"])
+    # -z: core.quotePath면 비ASCII 경로가 따옴표 · 8진수로 나와 이름 비교가 빗나간다(안 끝난 phase를 빠뜨림)
+    changed = _run(git + ["diff", "-z", "--name-only", base.strip(), "--", "phases"])
+    untracked = _run(git + ["ls-files", "-z", "--others", "--exclude-standard", "--", "phases"])
     if changed is None or untracked is None:
         return None
     names = set()
-    for line in (changed + untracked).splitlines():
-        parts = line.strip().split("/")
+    for line in (changed + untracked).split("\0"):
+        parts = line.split("/")
         if len(parts) == 3 and parts[0] == "phases" and parts[2] == "index.json":
             names.add(parts[1])
     return names
