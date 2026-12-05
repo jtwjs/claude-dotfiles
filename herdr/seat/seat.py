@@ -1372,7 +1372,7 @@ class BoardLoop:
         if not isinstance(cwd, str):
             return "-"
         entries = []
-        for path in glob.glob(os.path.join(glob.escape(cwd), "phases", "*", "index.json")):
+        for path in phase_index_paths(cwd):
             try:
                 with open(path, encoding="utf-8", errors="replace") as f:
                     entries.append((os.path.getmtime(path), f.read()))
@@ -1682,9 +1682,37 @@ def _worktree_clean(path: str) -> bool:
     return status is not None and not status.strip()
 
 
+def branch_phase_names(path: str) -> Optional[set]:
+    """origin 기본 브랜치에서 갈라진 뒤 이 브랜치가 바꾼 phases/*/index.json의 phase 이름(커밋 · 작업 중 · 추적 안 된 것).
+    git이 하나라도 실패하면 None. --no-optional-locks: 트랙의 git commit과 index.lock을 다투지 않는다."""
+    git = ["git", "--no-optional-locks", "-C", path]
+    base = _run(git + ["merge-base", "HEAD", "origin/HEAD"])
+    if base is None or not base.strip():
+        return None
+    changed = _run(git + ["diff", "--name-only", base.strip(), "--", "phases"])
+    untracked = _run(git + ["ls-files", "--others", "--exclude-standard", "--", "phases"])
+    if changed is None or untracked is None:
+        return None
+    names = set()
+    for line in (changed + untracked).splitlines():
+        parts = line.strip().split("/")
+        if len(parts) == 3 and parts[0] == "phases" and parts[2] == "index.json":
+            names.add(parts[1])
+    return names
+
+
+def phase_index_paths(path: str) -> List[str]:
+    """진행도 · 정리 판정이 볼 phases/*/index.json. 이 브랜치가 바꾼 phase만 본다(사용자 결정 2026-12-05).
+    바뀐 phase가 없거나 · git이 실패하거나 · 걸러서 남는 파일이 없으면 전부(옛 phase까지 보아 「안 끝남」 쪽으로)."""
+    paths = glob.glob(os.path.join(glob.escape(path), "phases", "*", "index.json"))
+    names = branch_phase_names(path)
+    mine = [p for p in paths if os.path.basename(os.path.dirname(p)) in names] if names else []
+    return mine or paths
+
+
 def _phases_done(path: str) -> bool:
-    """worktree 안 phases/*/index.json이 다 끝났으면 참. 없으면 참, 못 읽으면 거짓."""
-    for p in glob.glob(os.path.join(glob.escape(path), "phases", "*", "index.json")):
+    """이 브랜치의 phase(phase_index_paths)가 다 끝났으면 참. 없으면 참, 못 읽으면 거짓."""
+    for p in phase_index_paths(path):
         try:
             with open(p, encoding="utf-8", errors="replace") as f:
                 ph = parse_phase(f.read())

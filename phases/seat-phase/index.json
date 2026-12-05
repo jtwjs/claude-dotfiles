@@ -1,0 +1,24 @@
+{
+  "project": "claude-dotfiles",
+  "phase": "seat-phase",
+  "docs": "",
+  "after": [
+    "seat-fix"
+  ],
+  "steps": [
+    {
+      "step": 1,
+      "name": "branch-phase",
+      "status": "completed",
+      "tdd": true,
+      "summary": "phase_index_paths(merge-base HEAD origin/HEAD 뒤 바뀐 phases/*/index.json, 없거나 git 실패면 전부)를 진행도와 정리 판정이 같이 씀. RED 2개(진행도 · 정리 후보) 확인 뒤 통과, step 판정 통과"
+    },
+    {
+      "step": 2,
+      "name": "review-pr",
+      "status": "pending",
+      "tdd": false,
+      "summary": ""
+    }
+  ]
+}
