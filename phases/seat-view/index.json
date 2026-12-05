@@ -86,7 +86,7 @@
       "name": "sidebar-step-row",
       "status": "pending",
       "tdd": true,
-      "summary": "테스트 31621a3"
+      "summary": "테스트 06f8579(설정 테스트 31621a3 포함)"
     },
     {
       "step": 11,
