@@ -113,9 +113,9 @@
     {
       "step": 14,
       "name": "viewer-images",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 2a8d366"
+      "summary": "테스트 2a8d366 · 구현 e8c3554 — 보는 칸 그림: image_path(realpath로 worktree 루트 안 판정, 열지 않음) · png_size · fit_cells · kitty_chunks, PNG는 그대로 · SVG는 rsvg-convert -w 1600 → <상태 폴더>/img/<sha256>.png 캐시, 키를 누르면 a=d 뒤 글 화면, 크기가 바뀌면 다시 그림. 판정 둘 통과(step 테스트 224개 136초). 구현 세션 스크래치 확인: 30×90 → 20×40에서 c=90 r=22 → c=40 r=10. 테스트로 못 잡는 길: rsvg 시간 초과 · 진짜 칸 픽셀(_cell_px) · 크기 바뀜 다시 그리기. 구현 선택: 루트는 위로 올라가며 .git이 있는 첫 폴더(없으면 설계서 폴더) · Enter는 scroll에 가장 가까운 그림 줄 · 그림 중 키는 닫기만(q · Ctrl-C는 a=d 뒤 끝) · rows-1 줄 안에 맞춤 · 칸 픽셀 0이면 10×20 · 변환 실패면 반쯤 쓴 캐시를 지움 · 캐시가 있으면 rsvg 없이도 그림"
     }
   ],
   "reviews": [
