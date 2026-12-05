@@ -121,7 +121,8 @@
       "step": 17,
       "name": "review-fix-viewer",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 19219b2"
     }
   ],
   "reviews": [
