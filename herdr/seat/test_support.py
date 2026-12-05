@@ -134,6 +134,9 @@ class HerdrSession:
             "SEAT_NOTIFY_LOG": str(self.notify_log),
             # 사용자 ~/.claude/conductor.json을 읽어 진짜 gh를 부르지 않게 늘 시험 폴더를 가리킨다(파일은 테스트가 만든다)
             "SEAT_CONDUCTOR_CONF": str(self.tmp / "conductor.json"),
+            # 사용자 ~/.plannotator/inbox · 플러그인 목록을 읽지 않게(없는 경로 = Inbox 없음 · 설치본 모름)
+            "SEAT_INBOX_DIR": str(self.tmp / "inbox"),
+            "SEAT_PLUGINS_JSON": str(self.tmp / "installed_plugins.json"),
         }
         self.conductor_conf = self.tmp / "conductor.json"
         extra = dict(extra_env or {})
