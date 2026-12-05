@@ -106,9 +106,9 @@
     {
       "step": 13,
       "name": "viewer-design-glow",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 b6c4b38"
+      "summary": "테스트 b6c4b38 · 구현 da99166 — 설계서 글 서식: split_doc(그림 줄 · 글 덩어리, 울타리 안 · 문장 안 이미지는 글) · clip_ansi(ANSI 0칸 · 한글 2칸, 끝 ESC[0m), 덩어리마다 glow -s dark -w <너비-2> -(10초), (sha256, 너비) 메모리 캐시, 그림 줄 자리 「그림 n · 설명 · Enter로 보기」, glow 없음 · 실패 길, n · p, README 두 줄. 판정 둘 통과(step 테스트 212개 125초). 진짜 glow 3.1.0으로 이 트랙 DESIGN-DOC을 60칸 pty에 30쪽 넘겨 봄: 색 있음 · 가장 넓은 줄 57칸(확인함). 테스트로 못 잡는 길: glow 시간 초과 분기 · n/p 키. 구현 선택: 실패 결과도 캐시 · 설명이 비면 파일 이름 · 닫는 울타리는 같은 글자 · 줄 끝 ESC[0m 두 번(보이는 효과 없음)"
     },
     {
       "step": 14,
