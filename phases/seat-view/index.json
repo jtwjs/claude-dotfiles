@@ -42,9 +42,9 @@
     {
       "step": 6,
       "name": "board-loop-questions",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 fa041bc"
+      "summary": "테스트 fa041bc · 재판정 테스트 67d8def · 구현 4336fb4 — 상태판 바퀴가 질문 · gh · 단계를 읽어 새 꼴로 그리고 board.json · bar, 판정 둘 통과(전체 187개). 재판정: 구현 세션이 test_guards 7개 실패와 격리 구멍을 알림. 테스트가 틀렸다(옛 꼴인 트랙 줄 토큰 · 「오늘 출력」을 읽음, SEAT_CONDUCTOR_CONF 없음)고 보고 테스트만 고침. 이어 읽기는 지휘 대화 기록 · 머리 줄 출력으로, 트랙 토큰 규칙은 닫음 장부 줄로 본다. 이어 읽기를 깨는 변이를 잡는 것 확인. 구현 선택: gh 조회는 뒤 스레드(이전 것이 끝났을 때만 새로, 결과는 다음 바퀴), 트랙 줄은 장부에 열린 칸만(손으로 연 claude 칸은 안 보임), cleanup.worktrees는 gh 후보 그대로, bar는 herdr 칸 밖 검사 전에 처리"
     },
     {
       "step": 7,
