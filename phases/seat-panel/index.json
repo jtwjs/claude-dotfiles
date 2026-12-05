@@ -77,9 +77,9 @@
     {
       "step": 11,
       "name": "layout-half",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 ae1aaae"
+      "summary": "테스트 ae1aaae · 구현 1b40b3f · 지휘 탭 반반(왼쪽 지휘 0.75 위 · 상태판 아래 | 오른쪽 보는 칸)"
     },
     {
       "step": 12,
