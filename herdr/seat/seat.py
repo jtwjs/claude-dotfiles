@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import glob
 import json
 import os
 import re
@@ -15,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unicodedata
 import uuid
@@ -1036,7 +1038,8 @@ def cmd_up(h: Herdr, a) -> int:
                   "--cwd", cwd, "--no-focus")["pane"]["pane_id"]
     board_cmd = " ".join(shlex.quote(x) for x in [
         sys.executable, os.path.abspath(__file__), "board", "--conductor", a.conductor,
-        "--timeout-min", f"{a.timeout_min:g}", "--interval", f"{a.interval:g}"])
+        "--timeout-min", f"{a.timeout_min:g}", "--interval", f"{a.interval:g}",
+        "--gh-interval", f"{a.gh_interval:g}"])
     h("pane", "run", board_pane, board_cmd)
     sid = str(uuid.uuid4())
     not_ready = False
@@ -1156,8 +1159,14 @@ class _Transcript(_Tally):
 class BoardLoop:
     """상태판 한 바퀴: herdr 읽기 → 판정 → 알림 · 깨우기 · 기록 → 그리기."""
 
-    def __init__(self, h: Herdr, conductor: str, timeout_min: float):
+    def __init__(self, h: Herdr, conductor: str, timeout_min: float, gh_interval: float = 300):
         self.h = h
+        self.gh_interval = gh_interval
+        self._gh: Optional[dict] = None  # 마지막 gh_scan 결과(메모리에만)
+        self._gh_at: Optional[float] = None
+        self._gh_thread: Optional[threading.Thread] = None
+        self._seen: set = set()  # 본 질문 이름표
+        self._first = True  # 첫 바퀴는 이미 있던 질문으로 울리지 않는다
         self.conductor = conductor
         self.timeout_min = timeout_min
         self.board = Board(conductor, timeout_s=timeout_min * 60)
@@ -1210,13 +1219,105 @@ class BoardLoop:
             return None, None
         return tr.totals(day_start)
 
+    # ── gh 조회 (뒤에서: 레포 넷에 4초쯤 걸려 바퀴를 멈추지 않게) ──
+    def _gh_poll(self, conf: Optional[dict], now: float) -> None:
+        if conf is None:
+            return
+        th = self._gh_thread
+        if th is not None:
+            if th.is_alive():
+                return
+            self._gh_thread = None
+        if self._gh_at is not None and now - self._gh_at < self.gh_interval:
+            return
+        self._gh_at = now
+        prev = self._gh
+
+        def run():
+            try:
+                self._gh = gh_scan(conf, prev, now)
+            except Exception:  # noqa: BLE001 — 뒤 조회가 죽어도 상태판은 돈다. 실패로 보인다
+                p = prev or {}
+                self._gh = {"ok": False, "last_ok": p.get("last_ok"), "prs": p.get("prs") or [],
+                            "candidates": p.get("candidates") or []}
+
+        self._gh_thread = threading.Thread(target=run, daemon=True)
+        self._gh_thread.start()
+
     # ── 한 바퀴 ──
     def once(self, now: float, width: int = 80) -> str:
         """한 바퀴를 돌고 그린 글을 돌려준다. 뜻밖의 예외는 밖으로 내지 않고 머리줄 경고로 그린다."""
         try:
             return self._once(now, width)
         except Exception as e:  # noqa: BLE001 — 상태판은 죽지 않고 다음 바퀴에 처음부터 다시 돈다
-            return self._render(self._header(now, None, None, [f"상태판 오류({e.__class__.__name__})"]), [], width)
+            return render_board(self._bare_model(now, [f"상태판 오류({e.__class__.__name__})"]), width)
+
+    def _bare_model(self, now: float, warnings: List[str]) -> dict:
+        return {"at": now, "conductor": None, "wakes": {"today": 0, "idle": 0, "unknown": 0},
+                "output_today": None, "warnings": warnings, "repo_prefixes": [], "finn": [], "tracks": [],
+                "cleanup": None, "gh": {"ok": True, "last_ok": None}}
+
+    def _questions(self, opened: list, warnings: List[str]) -> Tuple[list, set, dict]:
+        """(열린 질문, waiting 칸 이름들, restarts 칸 이름 → 닫힌 시각)."""
+        state = questions_state(_read_lines(os.path.join(self.state, "questions.jsonl")))
+        if state["bad"]:
+            warnings.append(f"질문 파일 {state['bad']}줄 못 읽음")
+        open_qs = open_questions(state)
+        names_of: Dict[str, set] = {}
+        for t in opened:
+            if t.get("track"):
+                names_of.setdefault(t["track"], set()).add(t.get("name"))
+        waiting = set()
+        for q in open_qs:
+            waiting |= names_of.get(q.get("track"), set())
+        closed_at: Dict[str, float] = {}
+        for label, row in state["closed"].items():
+            track = state["asks"].get(label, {}).get("track")
+            at = _epoch_of(row.get("at"))
+            if track and at is not None:
+                closed_at[track] = max(closed_at.get(track, at), at)
+        restarts = {name: at for track, at in closed_at.items() for name in names_of.get(track, set())}
+        return open_qs, waiting, restarts
+
+    @staticmethod
+    def _phase(cwd) -> str:
+        if not isinstance(cwd, str):
+            return "-"
+        entries = []
+        for path in glob.glob(os.path.join(glob.escape(cwd), "phases", "*", "index.json")):
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    entries.append((os.path.getmtime(path), f.read()))
+            except OSError:
+                continue
+        return phase_text(entries)
+
+    def _wakes_today(self, now: float) -> int:
+        mid = local_midnight(now)
+        n = 0
+        for r in _json_lines(_read_lines(self.wake_path)):
+            at = _epoch_of(r.get("at"))
+            if r.get("kind") == "delivered" and "wake" not in r and at is not None and at >= mid:
+                n += 1
+        return n
+
+    def _write_model(self, model: dict, warnings: List[str]) -> None:
+        path = os.path.join(self.state, "board.json")
+        try:
+            os.makedirs(self.state, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(prefix=".board-", suffix=".json", dir=self.state)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump(model, f, ensure_ascii=False)
+                os.replace(tmp, path)
+            except BaseException:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+                raise
+        except OSError as e:
+            warnings.append(f"board.json 쓰기 실패({e.__class__.__name__})")
 
     def _once(self, now: float, width: int) -> str:
         warnings: List[str] = []
@@ -1228,15 +1329,21 @@ class BoardLoop:
             # 기본값 없이 읽는다: agents가 없으면 아래 꼴 검사에 걸려 그 바퀴는 판정 · 장부 닫기를 하지 않는다
             agents = listed.get("agents") if isinstance(listed, dict) else None
         except HerdrError:
-            return self._render(self._header(now, None, None, ["herdr 연결 안 됨"]), [], width)
+            return render_board(self._bare_model(now, ["herdr 연결 안 됨"]), width)
 
         if not isinstance(agents, list) or not all(isinstance(ag, dict) for ag in agents):
             # 꼴이 다른 바퀴는 판정하지 않는다: tick 중간 예외로 구간 표시만 찍히고 알림이 빠지는 일을 막는다
             raise ValueError("agent list 꼴이 다르다")
         opened = open_tracks(ledger)
-        tick = self.board.tick(agents, now, tracks={t.get("name") for t in opened})
+        open_qs, waiting, restarts = self._questions(opened, warnings)
+        tick = self.board.tick(agents, now, tracks={t.get("name") for t in opened},
+                               waiting=waiting, restarts=restarts)
         for title, body in tick.notifications:
             self._notify(title, body, warnings)
+        alerts, self._seen = new_alerts(self._seen, open_qs, first=self._first)
+        self._first = False
+        for q in alerts:
+            self._notify("결정 대기", f"{q.get('label')} {q.get('track')}: {q.get('title')}", warnings)
 
         records = list(tick.records)
         if tick.prompt_line:
@@ -1272,53 +1379,68 @@ class BoardLoop:
                     continue
                 _append_jsonl(self.ledger_path, rec)
 
+        conf = conductor_conf()
+        self._gh_poll(conf, now)
+        gh = self._gh or {}
+
         starts = [r for r in _json_lines(ledger) if r.get("kind") == "start"]
         latest = {}
         for r in starts:
             latest[r.get("name")] = r
-        rows = []
+        watched = {t.get("name") for t in opened}
+        finn: List[dict] = []
+        tracks: List[dict] = []
         for row in tick.rows:
-            start = latest.get(row["name"])
-            started = _epoch_of(start.get("started_at")) if start else None
-            rows.append({
-                "track": row["name"] or row["pane_id"],
-                "role": start.get("role") if start else None,
-                "status": row["status"],
+            # 트랙 줄은 장부에 열린 트랙만. 칸이 뜬 바퀴에 장부 줄이 아직 없으면 다음 바퀴에 보인다
+            if row["name"] not in watched:
+                continue
+            name = row["name"]
+            start = latest.get(name) or {}
+            if row["status"] == "blocked":
+                finn.append({"kind": "blocked", "name": name, "minutes": row["minutes"]})
+            cwd = start.get("cwd")
+            tracks.append({
+                "name": name,
+                "track": start.get("track") or name,
+                "role": start.get("role"),
+                "state": row["status"],
+                "phase": self._phase(cwd),
+                "waiting": bool(row.get("waiting")),
                 "minutes": row["minutes"],
-                "timed_out": row["timed_out"],
-                "elapsed": max(0.0, now - started) if started is not None else None,
-                "tokens": self._tokens(start)[0],
+                "worktree": _tilde(cwd) if isinstance(cwd, str) else None,
             })
+        for q in open_qs:
+            finn.append({"kind": "question", "label": q.get("label"), "track": q.get("track"),
+                         "title": q.get("title"), "blocks": bool(q.get("blocks"))})
+        for pr in gh.get("prs") or []:
+            finn.append(dict(pr, kind="pr"))
+
         conductor_start = next((r for r in reversed(starts)
                                 if r.get("role") == "conductor" and r.get("name") == self.conductor), None)
         today, _ = self._tokens(conductor_start, day_start=local_midnight(now))
-        return self._render(self._header(now, tick.conductor_status, today, warnings), rows, width)
-
-    @staticmethod
-    def _render(parts: List[str], rows: list, width: int) -> str:
-        """머리줄은 자르지 않고 「 · 」 단위로 칸 너비에 맞춰 여러 줄로 나눈다."""
-        head: List[str] = []
-        for part in parts:
-            if head and display_width(head[-1] + " · " + part) <= width:
-                head[-1] += " · " + part
-            else:
-                head.append(_fit(part, width))
-        body = render(head[0], rows, width).split("\n", 1)[1]
-        return "\n".join(head) + "\n" + body
-
-    def _header(self, now: float, conductor_status, today, warnings: List[str]) -> List[str]:
-        parts = [
-            "seat 상태판",
-            datetime.fromtimestamp(now).strftime("%H:%M:%S"),
-            f"시간 초과 {self.timeout_min:g}분",
-            f"지휘 {self.conductor} {conductor_status or '없음'}",
-            f"오늘 출력 {fmt_tokens(today)}",
-        ] + warnings
-        return parts
+        cleanup = None
+        if conf is not None:
+            running, limit = verify_count(conf)
+            cleanup = {"worktrees": list(gh.get("candidates") or []), "verify": [running, limit]}
+        model = {
+            "at": now,
+            "conductor": ({"name": self.conductor, "state": tick.conductor_status}
+                          if tick.conductor_status is not None else None),
+            "wakes": {"today": self._wakes_today(now), "idle": 0, "unknown": 0},
+            "output_today": today,
+            "warnings": warnings,
+            "repo_prefixes": [os.path.basename(r.rstrip("/")) for r in (conf or {}).get("repos") or []],
+            "finn": finn,
+            "tracks": tracks,
+            "cleanup": cleanup,
+            "gh": {"ok": gh.get("ok", True), "last_ok": gh.get("last_ok")},
+        }
+        self._write_model(model, warnings)
+        return render_board(model, width)
 
 
 def cmd_board(h: Herdr, a) -> int:
-    loop = BoardLoop(h, a.conductor, a.timeout_min)
+    loop = BoardLoop(h, a.conductor, a.timeout_min, a.gh_interval)
     try:
         while True:
             # 마지막 칸에 닿으면 접히는 터미널이 있어 한 칸 남긴다
@@ -1549,7 +1671,38 @@ def cmd_label(a) -> int:
     return 0
 
 
-QUESTION_CMDS = {"ask": cmd_ask, "answer": cmd_answer, "withdraw": cmd_withdraw, "label": cmd_label}
+BAR_STALE_S = 10
+
+
+def bar_text(model, now: float) -> str:
+    """board.json 모형 → 탭 줄 한 줄. 꼴이 다르면 「seat -」."""
+    if not isinstance(model, dict):
+        return "seat -"
+    at, finn, wakes = model.get("at"), model.get("finn"), model.get("wakes")
+    if isinstance(at, bool) or not isinstance(at, (int, float)) or not isinstance(finn, list) \
+            or not isinstance(wakes, dict):
+        return "seat -"
+    try:
+        text = f"Finn {len(finn)} · 깨움 {wakes.get('today', 0)} · {datetime.fromtimestamp(at).strftime('%H:%M')}"
+    except (OverflowError, OSError, ValueError):
+        return "seat -"
+    if now - at > BAR_STALE_S:
+        text += f" · 상태판 {int((now - at) // 60)}분 전"
+    return text
+
+
+def cmd_bar(a) -> int:
+    try:
+        with open(os.path.join(_state_dir(), "board.json"), encoding="utf-8") as f:
+            model = json.load(f)
+    except (OSError, ValueError):
+        model = None
+    print(bar_text(model, time.time()))
+    return 0
+
+
+LOCAL_CMDS = {"ask": cmd_ask, "answer": cmd_answer, "withdraw": cmd_withdraw, "label": cmd_label,
+                 "bar": cmd_bar}
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -1575,6 +1728,7 @@ def _parser() -> argparse.ArgumentParser:
     wd.add_argument("--reason", default="")
     lb = sub.add_parser("label", help="이름표의 질문을 JSON으로 낸다")
     lb.add_argument("label")
+    sub.add_parser("bar", help="탭 줄 오른쪽 한 줄(board.json만 읽는다)")
     for sp in (up, tr, bd):
         sp.add_argument("--session")
     for sp in (up, tr):
@@ -1583,6 +1737,7 @@ def _parser() -> argparse.ArgumentParser:
         sp.add_argument("--conductor", default=CONDUCTOR)
         sp.add_argument("--timeout-min", type=float, default=15)
         sp.add_argument("--interval", type=float, default=2)
+        sp.add_argument("--gh-interval", type=float, default=300)
     tr.add_argument("track")
     tr.add_argument("--role", required=True)
     tr.add_argument("--prompt")
@@ -1597,8 +1752,8 @@ def main(argv) -> int:
         argv, claude_args = argv[:i], argv[i + 1:]
     a = _parser().parse_args(argv)
     a.claude_args = claude_args
-    if a.cmd in QUESTION_CMDS:  # herdr를 부르지 않아 칸 밖에서도 돈다
-        return QUESTION_CMDS[a.cmd](a)
+    if a.cmd in LOCAL_CMDS:  # herdr를 부르지 않아 칸 밖에서도 돈다
+        return LOCAL_CMDS[a.cmd](a)
     if a.cmd == "up" and any(x in ("-n", "--name") or x.startswith("--name=") for x in claude_args):
         _warn("claude 세션 이름은 herdr 이름과 같게 seat가 준다. -n 대신 --conductor로 정한다")
         return 2
