@@ -82,8 +82,111 @@ class 질문_대기_시간_초과_예외(unittest.TestCase):
         b = self.board()
         t = b.tick(agents("blocked"), B, tracks={TRACK}, waiting={TRACK})
         self.assertIn("승인 대기", [n[0] for n in t.notifications])
-        late = b.tick(agents("blocked"), B + TIMEOUT, tracks={TRACK}, waiting={TRACK})
-        self.assertIsNotNone(late.prompt_line, "승인 창의 시간 초과는 질문 대기와 다른 일이라 그대로 깨운다")
+
+
+class 승인_창은_시간_초과로_깨우지_않는다(unittest.TestCase):
+    """seat-fix step 1 — 승인 창은 지휘가 풀 수 없다. 사용자에게는 승인 대기 알림이 이미 나간다."""
+
+    def test_blocked_20분이어도_지휘를_깨우지_않고_기록만_한_번_남긴다(self):
+        b = seat.Board("c", timeout_s=TIMEOUT)
+        first = b.tick(agents("blocked"), B, tracks={TRACK})
+        self.assertEqual([n[0] for n in first.notifications], ["승인 대기"])
+        late = b.tick(agents("blocked"), B + TIMEOUT, tracks={TRACK})
+        self.assertIsNone(late.prompt_line)
+        self.assertEqual(late.notifications, [])
+        self.assertEqual([(r["kind"], r["reason"]) for r in late.records], [("logged", "blocked")])
+        later = b.tick(agents("blocked"), B + 1200, tracks={TRACK})
+        self.assertEqual((later.prompt_line, later.records), (None, []))
+
+    def test_승인_창을_나와_idle로_15분이면_깨운다(self):
+        b = seat.Board("c", timeout_s=TIMEOUT)
+        b.tick(agents("blocked"), B, tracks={TRACK})
+        b.tick(agents("idle"), B + 1200, tracks={TRACK})
+        t = b.tick(agents("idle"), B + 1200 + TIMEOUT, tracks={TRACK})
+        self.assertTrue((t.prompt_line or "").startswith(f"[seat] timeout {TRACK}=idle/"), t.prompt_line)
+
+
+IMPL = "demo-impl"
+
+
+def pair(verify_state, impl_state):
+    return [{"name": "c", "pane_id": "w1:p1", "agent_status": "idle"},
+            {"name": TRACK, "pane_id": "w1:p2", "agent_status": verify_state},
+            {"name": IMPL, "pane_id": "w1:p3", "agent_status": impl_state}]
+
+
+class 같은_트랙_다른_칸이_일하는_동안(unittest.TestCase):
+    """seat-fix step 1 — Board.tick(track_of). 검증 칸이 판정하는 동안 구현 칸은 기다리는 것이다."""
+
+    TRACKS = {TRACK, IMPL}
+    TRACK_OF = {TRACK: "demo", IMPL: "demo"}
+
+    def tick(self, b, verify_state, impl_state, at, track_of=TRACK_OF):
+        return b.tick(pair(verify_state, impl_state), at, tracks=self.TRACKS, track_of=track_of)
+
+    def test_검증_칸이_working이면_구현_칸_idle_20분이어도_깨우지_않는다(self):
+        b = seat.Board("c", timeout_s=TIMEOUT)
+        self.tick(b, "working", "idle", B)
+        t = self.tick(b, "working", "idle", B + 1200)
+        self.assertIsNone(t.prompt_line)
+        self.assertEqual([n for n in t.notifications if n[0] == "시간 초과"], [])
+
+    def test_검증_칸이_그친_뒤_14분은_조용하고_15분이면_깨운다(self):
+        b = seat.Board("c", timeout_s=TIMEOUT)
+        self.tick(b, "working", "done", B)
+        self.tick(b, "working", "done", B + 1200)
+        stop = B + 1210
+        self.tick(b, "idle", "done", stop)
+        t14 = self.tick(b, "idle", "done", stop + 14 * 60)
+        self.assertIsNone(t14.prompt_line)
+        t15 = self.tick(b, "idle", "done", stop + TIMEOUT)
+        self.assertEqual(t15.prompt_line, f"[seat] timeout {IMPL}=done/35m {TRACK}=idle/15m")
+
+    def test_시간_초과를_세운_뒤_다른_칸이_일하면_그친_때부터_다시_잰다(self):
+        b = seat.Board("c", timeout_s=TIMEOUT)
+        self.tick(b, "idle", "idle", B)
+        t = self.tick(b, "idle", "idle", B + TIMEOUT)
+        self.assertIsNotNone(t.prompt_line)
+        b.prompt_result(True, "", B + TIMEOUT)
+        self.tick(b, "working", "idle", B + 1000)
+        self.tick(b, "idle", "idle", B + 1100)
+        self.assertIsNone(self.tick(b, "idle", "idle", B + 1100 + TIMEOUT - 1).prompt_line)
+        again = self.tick(b, "idle", "idle", B + 1100 + TIMEOUT)
+        self.assertTrue((again.prompt_line or "").startswith(f"[seat] timeout {IMPL}=idle/"), again.prompt_line)
+
+    def test_두_칸이_모두_멈추면_지금처럼_15분에_깨운다(self):
+        b = seat.Board("c", timeout_s=TIMEOUT)
+        self.tick(b, "idle", "done", B)
+        t = self.tick(b, "idle", "done", B + TIMEOUT)
+        self.assertEqual(t.prompt_line, f"[seat] timeout {IMPL}=done/15m {TRACK}=idle/15m")
+
+    def test_다른_트랙의_칸이_일하는_것은_상관없다(self):
+        b = seat.Board("c", timeout_s=TIMEOUT)
+        other = {TRACK: "demo", IMPL: "other"}
+        self.tick(b, "working", "idle", B, track_of=other)
+        t = self.tick(b, "working", "idle", B + TIMEOUT, track_of=other)
+        self.assertEqual(t.prompt_line, f"[seat] timeout {IMPL}=idle/15m")
+
+    def test_track_of가_없으면_지금_동작_그대로다(self):
+        b = seat.Board("c", timeout_s=TIMEOUT)
+        self.tick(b, "working", "idle", B, track_of=None)
+        t = self.tick(b, "working", "idle", B + TIMEOUT, track_of=None)
+        self.assertEqual(t.prompt_line, f"[seat] timeout {IMPL}=idle/15m")
+
+    def test_다른_칸이_working에_걸려도_그_칸이_15분을_넘으면_그때부터_다시_재서_깨운다(self):
+        b = seat.Board("c", timeout_s=TIMEOUT)
+        self.tick(b, "working", "idle", B)
+        self.assertIsNone(self.tick(b, "working", "idle", B + TIMEOUT).prompt_line)
+        self.assertIsNone(self.tick(b, "working", "idle", B + 2 * TIMEOUT - 1).prompt_line)
+        t = self.tick(b, "working", "idle", B + 2 * TIMEOUT)
+        self.assertEqual(t.prompt_line, f"[seat] timeout {IMPL}=idle/30m")
+
+    def test_다른_칸이_working이어도_자기가_working이면_15분에_기록만_남긴다(self):
+        b = seat.Board("c", timeout_s=TIMEOUT)
+        self.tick(b, "working", "working", B)
+        t = self.tick(b, "working", "working", B + TIMEOUT)
+        self.assertIsNone(t.prompt_line)
+        self.assertEqual(sorted(r["kind"] for r in t.records), ["logged", "logged"])
 
 
 class 새_질문_고르기(unittest.TestCase):
