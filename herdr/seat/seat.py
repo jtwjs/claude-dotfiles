@@ -1014,6 +1014,11 @@ def write_trust(folder: str) -> bool:
 CONDUCTOR = "conductor-seat"
 
 
+# 지휘 탭 칸 비율(PRD 「결정」 seat-layout). `pane split --ratio r`이면 원래 칸이 r을 갖는다
+UP_CONDUCTOR_RATIO = 0.4  # 지휘 40 : 오른쪽 60
+UP_BOARD_RATIO = 0.25  # 오른쪽 위 상태판 25 : 아래 보는 칸 75
+
+
 def cmd_up(h: Herdr, a) -> int:
     cwd = os.path.realpath(a.cwd)
     if _seat_workspace(h) is not None:
@@ -1025,8 +1030,10 @@ def cmd_up(h: Herdr, a) -> int:
     h("tab", "rename", created["tab"]["tab_id"], TAB_COMMAND)
     for label in (TAB_TRACK, TAB_BACK):
         h("tab", "create", "--workspace", ws, "--label", label, "--cwd", cwd, "--no-focus")
-    board_pane = h("pane", "split", root_pane, "--direction", "right", "--cwd", cwd,
-                   "--no-focus")["pane"]["pane_id"]
+    board_pane = h("pane", "split", root_pane, "--direction", "right", "--ratio", f"{UP_CONDUCTOR_RATIO:g}",
+                   "--cwd", cwd, "--no-focus")["pane"]["pane_id"]
+    view_pane = h("pane", "split", board_pane, "--direction", "down", "--ratio", f"{UP_BOARD_RATIO:g}",
+                  "--cwd", cwd, "--no-focus")["pane"]["pane_id"]
     board_cmd = " ".join(shlex.quote(x) for x in [
         sys.executable, os.path.abspath(__file__), "board", "--conductor", a.conductor,
         "--timeout-min", f"{a.timeout_min:g}", "--interval", f"{a.interval:g}"])
@@ -1044,7 +1051,7 @@ def cmd_up(h: Herdr, a) -> int:
     if not_ready:
         print(f"지휘 칸 {root_pane}이 시작 중 막혔다. 그 칸을 확인해 달라")
         return 3
-    print(f"seat 준비: 지휘 {root_pane} · 상태판 {board_pane}")
+    print(f"seat 준비: 지휘 {root_pane} · 상태판 {board_pane} · 보는 칸 {view_pane}")
     return 0
 
 
