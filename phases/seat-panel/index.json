@@ -7,9 +7,9 @@
     {
       "step": 1,
       "name": "drop-viewer-docs",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 87dddd1"
+      "summary": "테스트 87dddd1 · 구현 cca2744 · 보는 칸 설계서 탭 · 그림 · glow와 README 설치 줄 넷을 걷음"
     },
     {
       "step": 2,

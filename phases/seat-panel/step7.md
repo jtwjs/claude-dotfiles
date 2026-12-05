@@ -9,7 +9,7 @@
 
 ## 의도
 
-- 채우는 수용 조건: AC-18 · AC-19 · AC-20 · AC-21, board.json 새 꼴(ADR-003 결정할 것 5) — 답 대기와 「결정 대기」 알림을 Inbox 기준으로
+- 채우는 수용 조건: AC-18 · AC-19 · AC-20 · AC-21 · AC-37, board.json 새 꼴(ADR-003 결정할 것 5) — 답 대기와 「결정 대기」 알림을 Inbox 기준으로
 
 ## 작업
 
@@ -18,7 +18,7 @@
 3. 트랙 정보(셸, 바퀴마다 열린 장부 트랙마다): 레포 = `git -C <cwd> rev-parse --path-format=absolute --git-common-dir` 출력의 부모 폴더 실제 경로(worktree로 캐시, 실패면 None), 브랜치 = `git -C <cwd> branch --show-current`(실패 · 빈 출력이면 None). 짧은 이름 = `_short_track(track, repo_prefixes)`
 4. `inbox = inbox_load(_inbox_dir(), self._inbox_cache)`. 보이는 프로젝트 = root가 지휘 설정 레포 중 하나 또는 지휘 자리(`conf["seat"]`)인 것(실제 경로로 비교). 지휘 설정이 없으면 보이는 프로젝트는 없다
 5. `links = link_threads(보이는 프로젝트, 트랙 정보)`
-6. 답 대기: 이어진 스레드에 `open`이 있는 트랙의 장부 칸 이름들 = waiting. restarts = 트랙마다 이어진 스레드 `closed_at` 최대를 그 트랙 칸 이름들에. `tick(..., waiting=..., restarts=...)`
+6. 답 대기: 이어진 스레드에 `open`이 있거나 `track_phase(cwd)["blocked"]`가 비지 않은 트랙의 장부 칸 이름들 = waiting. restarts = 트랙마다 (이어진 스레드 `closed_at` 최대, blocked가 지난 바퀴에 있었고 이번 바퀴에 없으면 이번 바퀴 `now` — `self._unblocked_at[트랙]`에 남겨 다음 바퀴에도 쓴다) 중 최대를 그 트랙 칸 이름들에. `tick(..., waiting=..., restarts=...)`
 7. 「결정 대기」 알림: 보이는 프로젝트의 사람 몫 질문 중 `stopped`이고 처음 본 id마다 `_notify("결정 대기", "<프로젝트 이름> <스레드 name>: <prompt>")`. 첫 바퀴는 울리지 않고 본 id만 채운다
 8. board.json 꼴(설계서 「10. 상세 설계」):
    - `projects`: 지휘 설정 레포 폴더 이름(설정 순서)
@@ -38,7 +38,7 @@
   - 빈 값·경계: `test_Inbox가_없으면_경고하고_답_대기는_없다`
   - 비정상 입력: `test_못_이은_스레드의_열린_질문은_깨움을_막지_않는다`
   - 실패 경로: `test_Inbox_줄이_깨졌으면_개수_경고와_함께_나머지를_쓴다`
-  - 상태 전이: `test_트랙_스레드에_열린_질문이_있으면_깨우지_않고_닫히면_닫힌_시각부터_다시_센다` · `test_Stopped_새_질문은_둘째_바퀴부터_결정_대기_알림_한_번이다`
+  - 상태 전이: `test_트랙_스레드에_열린_질문이_있으면_깨우지_않고_닫히면_닫힌_시각부터_다시_센다` · `test_blocked_step_트랙은_깨우지_않고_풀리면_그때부터_다시_센다` · `test_Stopped_새_질문은_둘째_바퀴부터_결정_대기_알림_한_번이다`
   - 동시성: 해당 없음: 상태판 한 프로세스
   - 그 밖: `test_board_json에_새_칸이_있고_토큰은_없다`
 

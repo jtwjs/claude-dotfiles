@@ -5,7 +5,7 @@
 - CLAUDE.md, docs/seat-panel-2026-12-06/{PRD,ARCHITECTURE,ADR}.md (ADR-003)
 - `herdr/seat/seat.py` — `LABEL_RE` · `questions_state` · `open_questions` · `next_label` · `validate_ask` · `new_alerts` · `BoardLoop._questions` · `BoardLoop._once`(질문 · 알림 부분) · `cmd_ask` · `_open_ask` · `cmd_answer` · `cmd_withdraw` · `cmd_label` · `_questions_path` · `_questions` · `LOCAL_CMDS` · `_parser` · `Viewer`(`q_path` · `questions` · `_detail`)
 - 옛 테스트: `test_questions.py`(지움) · `test_board_questions_herdr.py`(지움, 상태판 board.json 테스트는 `test_board_herdr.py`에 옮김) · `test_core_board_rules.py`(`new_alerts` 테스트 뺌) · `test_view_app.py`(질문 자세히 테스트 뺌)
-- 새 테스트: `herdr/seat/test_question_drop.py`
+- 새 테스트: `herdr/seat/test_question_drop.py` · `herdr/seat/test_question_drop_herdr.py`(상태판 바퀴, 이름 붙인 herdr 세션)
 
 ## 의도
 
@@ -22,7 +22,7 @@
 
 - `.claude/harness.json`의 `verify.lint` 통과
 - `verify."$step".test` 통과 — 검증 세션이 판정한다
-- 엣지 5축(`herdr/seat/test_question_drop.py`):
+- 엣지 5축(`herdr/seat/test_question_drop.py` · 상태 전이는 `test_question_drop_herdr.py`):
   - 빈 값·경계: `test_질문_명령_넷은_인자_오류다`
   - 비정상 입력: `test_질문_명령을_불러도_질문_파일이_생기지_않는다`
   - 실패 경로: 해당 없음: 지우기만 하는 step

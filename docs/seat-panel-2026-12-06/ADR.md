@@ -28,7 +28,7 @@
 ### 결정
 
 - 질문 창고는 plannotator Inbox 하나다. herdr 쪽은 `~/.plannotator/inbox/projects/*/`의 `project.json` · `messages.jsonl` · `questions.jsonl` · `pulls.jsonl`과 `inbox.json`의 `url`만 읽는다. 질문 상태는 plannotator `inboxQuestionState` 규칙을 따르고, 열림 · 고름이 사람 몫이다 (← 4. 고른 안과 버린 안)
-- 답 대기 예외: 이어진 스레드에 사람 몫 질문이 있는 트랙의 칸은 ADR-001(herdr 지휘 자리) 시간 초과 깨움에서 빠진다. 닫히면 닫힌 시각부터 다시 센다. 못 이은 스레드는 세지 않는다 (← 4. 고른 안과 버린 안)
+- 답 대기 예외: 이어진 스레드에 사람 몫 질문이 있는 트랙의 칸은 ADR-001(herdr 지휘 자리) 시간 초과 깨움에서 빠진다. 닫히면 닫힌 시각부터 다시 센다. 못 이은 스레드는 세지 않는다. phase에 blocked step이 있는 트랙도 같은 예외에 넣고, 풀린 바퀴부터 다시 센다(트랙, 하네스 레포 ADR-026) (← 9. 열린 질문과 누가 정하나)
 - 질문 파일을 읽는 코드와 질문 명령 넷을 지운다. 질문 파일 자체는 지우지 않는다 (← 4. 고른 안과 버린 안)
 - 트랙과 스레드: 같은 레포 프로젝트(프로젝트 루트 = 트랙 레포 경로) 안에서 ① 이름이 `<트랙 짧은 이름> · `로 시작 ② 스레드 PR 머리 브랜치 = 트랙 브랜치 ③ 첨부 경로가 트랙 worktree 안 순으로 잇는다 (← 4. 고른 안과 버린 안)
 - `board.json`: `finn` 항목은 `question` · `doc` · `merge` · `blocked` 넷이고 프로젝트 · 트랙 · 스레드를 갖는다. 트랙 줄에 `project` · `thread` · `step` · `blocked`를 더하고, 새 칸 `projects` · `threads` · `done_today` · `recent` · `vault` · `harness` · `dotfiles` · `inbox`를 더한다. 옛 질문 항목(이름표 · ⛔)과 gh 열린 PR 항목은 뺀다. 꼴은 설계서 「10. 상세 설계」 (← 4. 고른 안과 버린 안)

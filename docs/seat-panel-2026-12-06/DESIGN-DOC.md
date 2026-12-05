@@ -2,7 +2,7 @@
 
 > 상태: 최종본 (2026-12-06). 정할 것 0. 9번 1 · 2는 사용자가 Inbox에서 정했다(AI 추천 수용, 지휘 전달). 사용자 결정이 다 반영되어 지휘가 최종본 확인을 따로 받지 않고 승인했다(지휘, 2026-12-06).
 >
-> 이력: 1판(9d520d1) 초안 · 최종본: 9번 답을 「4. 고른 안과 버린 안」 · 9번 표 주체 칸에 옮기고, 질문 파일 지우기 수용 조건 둘(AC-35 · AC-36)을 더하고, 아주 자세히 3칸을 채웠다.
+> 이력: 1판(9d520d1) 초안 · 최종본: 9번 답을 「4. 고른 안과 버린 안」 · 9번 표 주체 칸에 옮기고, 질문 파일 지우기 수용 조건 둘(AC-35 · AC-36)을 더하고, 아주 자세히 3칸을 채웠다. 최종본 뒤: 지휘 실측(blocked step 트랙 헛깨움)으로 `blocked-hold`와 AC-37을 더했다(트랙 결정).
 
 ## 가설
 
@@ -230,6 +230,7 @@ Finn 차례 3                                   ↻ 01:52
 | 스레드가 없는 트랙 줄의 숫자 키 | 「열 스레드 없음」 한 줄 |
 | 한 트랙에 스레드가 둘 이상 이어졌다 | 사람 몫은 모두 그 트랙 줄에 모으고, 숫자 키는 마지막 메시지가 가장 늦은 스레드를 연다 |
 | 못 이은 스레드에 사람 몫이 있다 | 그 프로젝트 아래 스레드 이름 줄(번호 있음). 답 대기에는 세지 않는다 |
+| 트랙 phase에 blocked step이 있다 | 트랙 줄 아래 「⏸ <사유>」. 답 대기처럼 시간 초과 깨움에서 빠지고, 풀린 바퀴부터 다시 센다 |
 | 지휘 자리 프로젝트에 사람 몫이 있다 | 레포 넷 아래 「지휘」 줄로 보인다 |
 | gh가 실패했다 | 머지 · 릴리스 · sync는 지난 값과 「gh 실패(마지막 HH:MM)」. 처음부터 실패면 「?」 |
 | 볼트에 upstream이 없다 · git 실패 | 「볼트 ?」 |
@@ -261,6 +262,7 @@ Finn 차례 3                                   ↻ 01:52
 | AC-18 | 트랙 스레드에 열린 질문, 트랙 idle 15분 넘음 | 상태판 바퀴 | 지휘를 깨우지 않는다 |
 | AC-19 | 그 질문이 닫혔다 | 상태판 바퀴 | 닫힌 시각부터 15분 뒤에 깨운다 |
 | AC-20 | 못 이은 스레드에 열린 질문, 같은 레포 트랙 idle 15분 넘음 | 상태판 바퀴 | 깨운다 |
+| AC-37 | 트랙 phase에 blocked step, 트랙 idle 15분 넘음 → 그 step이 풀림 | 상태판 바퀴 | 막힌 동안 깨우지 않고, 풀린 바퀴부터 15분 뒤에 깨운다 |
 | AC-21 | 새 열린 질문에 「Stopped」가 있다 | 둘째 바퀴 | 「결정 대기」 알림 한 번. 첫 바퀴는 울리지 않는다 |
 | AC-22 | 지휘 설정 레포 넷, 한 레포에 일 없음 | 오른쪽 칸을 그린다 | 레포 넷이 설정 순서로 보이고 일 없는 레포는 「없음」 |
 | AC-23 | 트랙에 ❓ · 📄 · 🔀 · 승인 창 | 오른쪽 칸을 그린다 | 「[n] 짧은 이름 주제」 줄 뒤로 표식 줄, 프로젝트 머리 ❓ · 📄 · 🔀 수 |
@@ -291,6 +293,7 @@ Finn 차례 3                                   ↻ 01:52
 - `merge-signal` 🔀는 스레드에 건 열린 PR이다 · 대안: gh 열린 PR 전부 · 이유: 사용자 결정 표식 뜻 그대로이고 gh 조회가 하나 준다 · 대가: 스레드에 안 건 PR은 Finn 차례에 안 뜬다
 - `recent-sources` 최근 일 = 깨움(전달됨) · 시작 · 닫힘 · 머지, 마지막 6줄 · 대안: 트랙 상태 바뀜까지 · 이유: 상태 바뀜은 응답마다 생겨 줄이 넘친다 · 대가: 「언제 멈췄나」는 최근 일에 없다
 - `release-read` 하네스 릴리스 대기 = 기본 브랜치에서 `plugin.json`을 마지막으로 바꾼 커밋 뒤 커밋 수(gh api), 설치본 = `installed_plugins.json` 버전, dotfiles sync = 주 클론 HEAD 뒤 원격 커밋 수(gh api), 볼트 = `@{u}..HEAD` 커밋 수 · 대안: 레포 git fetch · 이유: 사용자 레포에 쓰기(fetch)를 하지 않는다 · 대가: 하네스 · dotfiles 레포 이름과 플러그인 이름을 코드 상수로 둔다
+- `blocked-hold` 트랙 phase(그 브랜치가 바꾼 phase)에 blocked step이 있으면 답 대기처럼 시간 초과 깨움에서 뺀다. 풀리면 풀린 것을 본 바퀴 시각부터 다시 센다(지휘 실측 2026-12-06: tut 트랙 헛깨움) · 대안: 후속으로 미루기 · 이유: ⏸ 줄과 같은 자료라 더하는 코드가 작다 · 대가: blocked를 안 풀고 둔 트랙은 깨움 없이 계속 멈춰 있다(⏸ 줄로만 보인다)
 - `decision-alert` 「결정 대기」 알림은 Inbox 새 열린 질문 중 「Stopped」가 있는 것으로 · 대안: 알림 빼기 · 이유: 지금 ⛔ 알림의 뜻을 그대로 옮긴다 · 대가: Inbox 쪽 알림과 겹칠 수 있다
 
 ## 아주 자세히
@@ -321,7 +324,7 @@ Finn 차례 3                                   ↻ 01:52
 - `inbox_load(root) -> {폴더: (project, threads)}`: `~/.plannotator/inbox/projects/*/`. 파일마다 (수정 시각, 크기)가 같으면 지난 결과를 쓴다. 주소는 `inbox.json`의 `url`만 읽는다(다른 칸은 읽지 않는다). 자료 폴더는 `SEAT_INBOX_DIR`로 바꿀 수 있다(테스트)
 - 트랙 정보: `git rev-parse --git-common-dir`의 부모로 트랙 레포를 찾고(worktree 경로로 캐시), `git branch --show-current`로 브랜치를 읽는다
 - `_phase(cwd)`: `branch_phase_names`가 None이면 「단계 ?」, 바뀐 phase가 없으면 「설계 중」, 있으면 그 phase들로 `phase_text`. `phase_index_paths` · `_phases_done`(정리)은 그대로
-- `BoardLoop._once`: 답 대기 = 이어진 스레드에 열린 질문이 있는 트랙의 칸 이름, restarts = 그 트랙 스레드들의 `closed_at` 최대. 「결정 대기」 알림 = 처음 본 열린 질문 중 stopped(첫 바퀴는 울리지 않음)
+- `BoardLoop._once`: 답 대기 = 이어진 스레드에 열린 질문이 있거나 phase에 blocked step이 있는 트랙의 칸 이름, restarts = 그 트랙 스레드들의 `closed_at`과 blocked가 풀린 것을 본 바퀴 시각 중 최대. 「결정 대기」 알림 = 처음 본 열린 질문 중 stopped(첫 바퀴는 울리지 않음)
 - `gh_scan`: 레포마다 `gh pr list --state merged --limit 10 --json number,title,mergedAt`, 하네스 레포에서 `gh api 'repos/{owner}/{repo}/commits?path=plugins/claude-harness/.claude-plugin/plugin.json&per_page=1'` · `gh api 'repos/{owner}/{repo}/commits?per_page=100'`, dotfiles 레포에서 `gh api 'repos/{owner}/{repo}/commits?per_page=100'`과 주 클론 `git rev-parse HEAD`, 볼트 `git -C <secondBrain.path> rev-list --count @{u}..HEAD`. 레포는 지휘 설정 레포의 폴더 이름(`claude-harness` · `claude-dotfiles`)으로 고른다. 설치본은 `installed_plugins.json`의 `claude-harness@jtwjs-plugins` 첫 항목 `version`
 - `cmd_view`: board.json만 읽어 `render_panel`로 그린다. 키는 숫자 1~9 · q · Ctrl-C만 쓴다. 숫자 키는 스레드 id가 `msg_[0-9A-Za-z]{6,64}`일 때만 `["plannotator", "inbox", "--open", id]`를 셸 없이, 입출력을 닫고 새 세션으로 띄운다
 - `cmd_up`: 뿌리 칸을 `right` 0.5로 나눠 오른쪽에 보는 칸, 뿌리 칸을 `down` 0.75로 나눠 아래에 상태판
