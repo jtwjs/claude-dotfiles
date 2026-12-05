@@ -77,9 +77,9 @@
     {
       "step": 15,
       "name": "review-fix-cleanup",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 527320e"
+      "summary": "테스트 527320e · 구현 c0fe4ee — 앞 PR 리뷰 1회차 수정: 끝나지 않았거나 깨진 phase가 있는 worktree는 지울 후보가 아님, 넣기 직전 git 상태 · HEAD 다시 보기(바뀌었거나 git 실패면 미룸 worktree changed), 바깥 명령 출력은 못 읽는 바이트를 바꿈 글자로, git status는 --no-optional-locks. 판정 둘 통과(전체 220개). 리뷰 재현 셋을 고친 코드로 다시 돌림: phase 미완 · 스캔 뒤 바뀜 둘 다 깨우지 않음, ps 바이트에도 상태판 정상. 구현 선택: 다시 보기 rev-parse에도 --no-optional-locks, head 없는 지난 후보는 미룸. 설계 변경(지울 후보 조건)은 지휘 수용"
     },
     {
       "step": 11,
@@ -117,6 +117,11 @@
         "ps 출력에 UTF-8이 아닌 바이트가 있으면 상태판이 바퀴마다 오류로만 그려진다",
         "스캔의 git status가 index를 다시 써 트랙의 commit과 index.lock을 다툴 수 있다"
       ]
+    },
+    {
+      "at": "2026-12-05T20:14:54+09:00",
+      "head": "c0fe4ee",
+      "issues": []
     }
   ]
 }
