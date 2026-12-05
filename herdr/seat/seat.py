@@ -726,11 +726,13 @@ def parse_worktrees(porcelain: str) -> list:
     return out
 
 
-def cleanup_candidates(worktrees: list, merged: dict, dirty: set, seat_dir: str) -> list:
-    """주 worktree 아님 · 지휘 자리 아님 · 잠기지 않음 · 바뀐 파일 없음 · 머지된 PR 머리와 HEAD가 같음."""
+def cleanup_candidates(worktrees: list, merged: dict, dirty: set, seat_dir: str,
+                       unfinished: frozenset = frozenset()) -> list:
+    """주 worktree 아님 · 지휘 자리 아님 · 잠기지 않음 · 바뀐 파일 없음 · 머지된 PR 머리와 HEAD가 같음 ·
+    끝나지 않은(또는 못 읽은) phase가 없음. phase 하나를 PR 둘로 내면 앞 PR 머지 뒤에도 아직 일하는 worktree다."""
     return [w for w in worktrees
             if not w.get("main") and w.get("path") != seat_dir and not w.get("locked")
-            and w.get("path") not in dirty and w.get("branch") in merged
+            and w.get("path") not in dirty and w.get("path") not in unfinished and w.get("branch") in merged
             and merged[w["branch"]] == w.get("head")]
 
 
@@ -1385,6 +1387,12 @@ class BoardLoop:
                 reason = "conductor typing"
             elif state != "empty":
                 reason = "conductor input unknown"
+        if reason is None:
+            # 넣기 직전 다시 본다: 스캔 뒤(또는 gh 실패로 남은 지난 후보) worktree가 바뀌었으면 넣지 않는다.
+            # git이 실패해도 넣지 않는다. 깨운 집합에 넣지 않아 다시 깨끗해지면 깨운다
+            head = _run(["git", "--no-optional-locks", "-C", path, "rev-parse", "HEAD"])
+            if not _worktree_clean(path) or head is None or head.strip() != new.get("head"):
+                reason = "worktree changed"
         base = {"at": _iso(now), "wake": "cleanup", "repo": repo, "path": path}
         if reason is None:
             try:
@@ -1592,7 +1600,9 @@ def conductor_conf() -> Optional[dict]:
 def _run(args: List[str], cwd: Optional[str] = None) -> Optional[str]:
     """바깥 명령 출력. 실행 파일 없음 · 시간 초과 · 종료 0 아님이면 None."""
     try:
-        r = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=SCAN_TIMEOUT_S)
+        # 못 읽는 바이트는 바꿈 글자로: ps 줄 하나 때문에 바퀴가 오류로 끝나지 않게
+        r = subprocess.run(args, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=SCAN_TIMEOUT_S)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return r.stdout if r.returncode == 0 else None
@@ -1615,6 +1625,25 @@ def _gh_json(args: List[str], cwd: str) -> list:
     return data
 
 
+def _worktree_clean(path: str) -> bool:
+    """바뀐 파일(추적 안 된 것 포함)이 없으면 참. --no-optional-locks: 트랙의 git commit과 index.lock을 다투지 않는다."""
+    status = _run(["git", "--no-optional-locks", "-C", path, "status", "--porcelain"])
+    return status is not None and not status.strip()
+
+
+def _phases_done(path: str) -> bool:
+    """worktree 안 phases/*/index.json이 다 끝났으면 참. 없으면 참, 못 읽으면 거짓."""
+    for p in glob.glob(os.path.join(glob.escape(path), "phases", "*", "index.json")):
+        try:
+            with open(p, encoding="utf-8", errors="replace") as f:
+                ph = parse_phase(f.read())
+        except OSError:
+            return False
+        if ph is None or not ph["complete"]:
+            return False
+    return True
+
+
 def gh_scan(conf: dict, prev: Optional[dict], now: float) -> dict:
     """머지 대기 PR과 지울 worktree 후보. gh가 하나라도 실패하면 이전 값을 그대로 두고 ok=False."""
     prs: List[dict] = []
@@ -1633,6 +1662,7 @@ def gh_scan(conf: dict, prev: Optional[dict], now: float) -> dict:
                 w["path"] = os.path.realpath(w["path"])
             merged: Dict[str, str] = {}
             dirty = set()
+            unfinished = set()
             for w in worktrees:
                 if w["main"] or not w["branch"]:
                     continue
@@ -1640,11 +1670,12 @@ def gh_scan(conf: dict, prev: Optional[dict], now: float) -> dict:
                                 "--json", "number,headRefOid,mergedAt", "--limit", "1"], repo)
                 if got and isinstance(got[0], dict) and got[0].get("headRefOid"):
                     merged[w["branch"]] = got[0]["headRefOid"]
-                status = _run(["git", "-C", w["path"], "status", "--porcelain"])
-                if status is None or status.strip():
+                if not _worktree_clean(w["path"]):
                     dirty.add(w["path"])  # 상태를 못 읽으면 바뀐 파일이 있다고 본다
-            for w in cleanup_candidates(worktrees, merged, dirty, conf.get("seat") or ""):
-                candidates.append({"repo": name, "path": w["path"]})
+                if not _phases_done(w["path"]):
+                    unfinished.add(w["path"])
+            for w in cleanup_candidates(worktrees, merged, dirty, conf.get("seat") or "", frozenset(unfinished)):
+                candidates.append({"repo": name, "path": w["path"], "head": w.get("head")})
     except _GhFailed:
         prev = prev or {}
         return {"ok": False, "last_ok": prev.get("last_ok"), "prs": prev.get("prs") or [],
