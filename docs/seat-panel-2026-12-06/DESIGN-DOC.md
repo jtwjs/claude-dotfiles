@@ -1,6 +1,8 @@
 # 보는 칸을 「내 일과 지난 일」 칸으로(seat-panel) 설계 문서
 
-> 상태: 초안 1판 (2026-12-06, 검증 세션). 정할 것 2(「9. 열린 질문과 누가 정하나」 1 · 2). 최종본 승인(관문 1) 전에는 구현 파일을 고치지 않는다.
+> 상태: 최종본 (2026-12-06). 정할 것 0. 9번 1 · 2는 사용자가 Inbox에서 정했다(AI 추천 수용, 지휘 전달). 사용자 결정이 다 반영되어 지휘가 최종본 확인을 따로 받지 않고 승인했다(지휘, 2026-12-06).
+>
+> 이력: 1판(9d520d1) 초안 · 최종본: 9번 답을 「4. 고른 안과 버린 안」 · 9번 표 주체 칸에 옮기고, 질문 파일 지우기 수용 조건 둘(AC-35 · AC-36)을 더하고, 아주 자세히 3칸을 채웠다.
 
 ## 가설
 
@@ -138,6 +140,14 @@ Finn 차례 3                                   ↻ 01:52
 - `panel-groups` 오른쪽 칸은 Finn 차례 · 최근 일 · 볼트와 릴리스 셋이다. Finn 차례의 🔀는 스레드에 건 열린 PR이고, 지금의 gh 열린 PR 목록 조회는 뺀다. 지시문의 「할 일(릴리스 대기 · sync 필요)」은 새 Finn 차례 그림에 자리가 없어 「볼트와 릴리스」에 둔다. 승인 창(❗)은 그 트랙 줄에 붙인다. 머리 숫자는 사람 몫 합(❓ 질문 수 · 📄 · 🔀 · ❗)이고 탭 줄 「Finn n」과 같다
   - 이유: 사용자가 본 그림 꼴을 따르고, 같은 수를 두 곳에 두지 않는다
   - 주체: 사용자(묶음 · 그림, AI 추천 수용) · 트랙(할 일 자리 · 승인 창 자리 · 머리 숫자, 하네스 레포 ADR-026)
+- `drop-question-file` 질문 파일을 읽는 코드와 `seat.py ask · answer · withdraw · label`을 지운다. 질문 파일 자체는 사용자 기록이라 코드가 지우지 않고 읽지만 않는다
+  - 이유: 질문은 Inbox로 간다. 질문 창고가 하나여야 Finn 차례 수를 믿는다
+  - 버린 안: 명령을 남긴다(쓰면 아무 화면에도 안 보이는 질문이 생긴다)
+  - 주체: 사용자(2026-12-06, AI 추천 수용)
+- `board-json-shape` `board.json`의 Finn 항목을 Inbox 꼴(프로젝트 · 트랙 · 스레드 · 표식)로 바꾸고, 트랙 줄에 프로젝트 · 스레드 · 지금 step · 기다림을 더하고, 새 칸(레포 목록 · 스레드 · 오늘 끝난 것 · 최근 일 · 볼트 · 하네스 · dotfiles · Inbox 주소)을 더한다. 옛 질문 항목과 gh 열린 PR 항목은 뺀다
+  - 이유: 읽는 곳은 보는 칸 · 탭 줄 둘이고 둘 다 이 PR에서 고친다. 꼴이 하나라 다음 묶음은 칸 하나만 더한다
+  - 버린 안: 옛 칸을 두고 새 칸만 더한다(같은 사실이 두 꼴로 남는다)
+  - 주체: 사용자(2026-12-06, AI 추천 수용)
 - `layout-half` 지휘 탭은 왼쪽 열(지휘 위 75 · 상태판 아래 25) | 오른쪽 칸 50이다. `seat up`이 이 배치로 만든다. 지금 열린 탭은 머지 뒤 herdr 명령 둘(상태판 칸 옮기기 · 비율 맞추기)로 한 번 옮긴다
   - 이유: 사용자가 50:50을 골랐다. 이미 열린 탭은 `seat up`을 다시 부를 수 없다(지휘 · 트랙이 죽는다)
   - 버린 안: `seat.py layout` 새 명령(한 번 쓰고 남는 명령이고, 칸이 무엇을 도는지 알아내는 코드가 는다)
@@ -264,14 +274,16 @@ Finn 차례 3                                   ↻ 01:52
 | AC-31 | 깨움 · 시작 · 닫힘 · 머지 기록 | 오른쪽 칸을 그린다 | 「최근 일」에 시각 순 마지막 6줄 |
 | AC-32 | 볼트 앞선 커밋 · 하네스 릴리스 뒤 머지 · 설치본 · dotfiles 뒤처짐 | 오른쪽 칸을 그린다 | 「볼트와 릴리스」에 세 줄(sync는 뒤처졌을 때만), 못 읽은 값은 「?」 |
 | AC-33 | 칸 높이 20줄, 목록이 길다 | 오른쪽 칸을 그린다 | Finn 차례 목록이 먼저 남고 최근 일이 먼저 잘린다 |
-| AC-34 | herdr 시험 세션 | `seat up` | 왼쪽 열 지휘(위) · 상태판(아래) | 오른쪽 칸, 가로 비율 0.5 |
+| AC-34 | herdr 시험 세션 | `seat up` | 왼쪽 열 지휘(위) · 상태판(아래), 오른쪽 칸, 가로 비율 0.5 |
+| AC-35 | seat.py | `ask` · `answer` · `withdraw` · `label`을 부른다 | 인자 오류(종료 2)이고 질문 파일을 만들거나 바꾸지 않는다 |
+| AC-36 | 질문 파일에 열린 질문이 있다 | 상태판 바퀴 · 보는 칸 | 그 파일을 읽지 않는다(깨움 · 화면에 영향 없음) · 지우지 않는다 |
 
 ### 9. 열린 질문과 누가 정하나
 
 | # | 정할 것 | 선택지(고르면 생기는 일) | 추천 + 이유 체인 | 근거 파일:줄 | 개인 기록 관련 사실 | 주체 · 이유 |
 |---|---|---|---|---|---|---|
-| 1 | 질문 파일(`questions.jsonl`)과 `seat.py ask · answer · withdraw · label`을 어떻게 하나 | A 지운다: 명령 넷 · 파일 읽기 · 테스트가 빠진다. 지휘 자리 문서에 그 명령이 있으면 지휘가 그 줄을 지운다 / B 남긴다: 명령은 돌지만 아무 화면도 안 읽는다 | A: 질문은 이미 Inbox로 간다 → 남기면 쓰면 사라지는 질문을 지휘가 쓸 수 있다 → 지휘 · 사용자가 「어디에 물었지」를 두 곳에서 찾는다 → 궁극: 질문 창고가 하나여야 Finn 차례 수를 믿는다 | `herdr/seat/seat.py:1821-1904` · `seat.py:1349-1369` | 없음 | |
-| 2 | `board.json` 칸을 바꾸나 | A 바꾼다: Finn 항목을 Inbox 꼴(프로젝트 · 트랙 · 스레드 · 표식)로 바꾸고, 트랙 줄에 프로젝트 · 스레드 · 기다림을 더하고, 새 칸(레포 목록 · 오늘 끝난 것 · 최근 일 · 볼트와 릴리스 · Inbox 주소)을 더한다. 옛 질문 항목(이름표 · ⛔)과 gh 열린 PR 항목은 빠진다 / B 옛 칸은 그대로 두고 새 칸만 더한다: 같은 사실이 두 꼴로 남는다 | A: board.json을 읽는 곳은 보는 칸 · 탭 줄 둘이고 둘 다 이 PR에서 고친다 → 옛 꼴을 남길 이유가 없다 → 궁극: 꼴이 하나라 다음 묶음을 더할 때 칸 하나만 더한다 | `seat.py:1597-1611` · `seat.py:1910-1924` · ADR-002 결정 「board.json」 | 없음 | |
+| 1 | 질문 파일(`questions.jsonl`)과 `seat.py ask · answer · withdraw · label`을 어떻게 하나 | A 지운다: 명령 넷 · 파일 읽기 · 테스트가 빠진다. 지휘 자리 문서에 그 명령이 있으면 지휘가 그 줄을 지운다 / B 남긴다: 명령은 돌지만 아무 화면도 안 읽는다 | A: 질문은 이미 Inbox로 간다 → 남기면 쓰면 사라지는 질문을 지휘가 쓸 수 있다 → 지휘 · 사용자가 「어디에 물었지」를 두 곳에서 찾는다 → 궁극: 질문 창고가 하나여야 Finn 차례 수를 믿는다 | `herdr/seat/seat.py:1821-1904` · `seat.py:1349-1369` | 없음 | 사용자(2026-12-06, AI 추천 수용: A). 볼트 지휘 자리 문서 · 지휘 절차에 그 명령을 쓰라는 줄은 없다(지휘 확인) |
+| 2 | `board.json` 칸을 바꾸나 | A 바꾼다: Finn 항목을 Inbox 꼴(프로젝트 · 트랙 · 스레드 · 표식)로 바꾸고, 트랙 줄에 프로젝트 · 스레드 · 기다림을 더하고, 새 칸(레포 목록 · 오늘 끝난 것 · 최근 일 · 볼트와 릴리스 · Inbox 주소)을 더한다. 옛 질문 항목(이름표 · ⛔)과 gh 열린 PR 항목은 빠진다 / B 옛 칸은 그대로 두고 새 칸만 더한다: 같은 사실이 두 꼴로 남는다 | A: board.json을 읽는 곳은 보는 칸 · 탭 줄 둘이고 둘 다 이 PR에서 고친다 → 옛 꼴을 남길 이유가 없다 → 궁극: 꼴이 하나라 다음 묶음을 더할 때 칸 하나만 더한다 | `seat.py:1597-1611` · `seat.py:1910-1924` · ADR-002 결정 「board.json」 | 없음 | 사용자(2026-12-06, AI 추천 수용: A) |
 
 트랙이 정한 것 (하네스 레포 ADR-026 4줄)
 
@@ -285,6 +297,74 @@ Finn 차례 3                                   ↻ 01:52
 
 ### 10. 상세 설계
 
+모두 `herdr/seat/seat.py` 한 파일이다. 코어(입출력 없음)와 셸(파일 · 프로세스)을 지금처럼 나눈다.
+
+빼는 것
+
+- 보는 칸: `split_doc` · `_mermaid_source` · `image_path` · `png_size` · `fit_cells` · `kitty_chunks` · `_git_root` · `_newest_doc` · `_cell_px` · `_view_image`, `Viewer`의 설계서 · 그림 · glow 부분, 상수 `GLOW_*` · `RSVG_*` · `MMDC_*` · `KITTY_*`
+- 질문 파일: `questions_state` · `open_questions` · `next_label` · `validate_ask` · `LABEL_RE` · `new_alerts` · `cmd_ask` · `cmd_answer` · `cmd_withdraw` · `cmd_label` · `_open_ask` · `_questions` · `_questions_path` · `BoardLoop._questions`, 파서의 네 명령
+- `gh_scan`의 열린 PR 목록 조회
+- README 설치 줄 넷(glow · librsvg · mermaid-cli · 브라우저)
+
+코어(입출력 없음)
+
+- `inbox_project(project_text, message_lines, question_lines, pull_lines) -> (project, threads, bad)`: 줄마다 `record.id`로 seq가 가장 큰 줄을 고른다. project = `{name, root}`. thread = `{id, name, last_at, open: [{prompt, since, stopped}], closed_at, picked: [고른 시각], doc: {name, open} | None, pulls: [{ref, title, state, head}], paths: [첨부 경로]}`. 질문 상태는 「맥락」의 plannotator 규칙. 보관 판정은 뿌리 메시지에 `resolved_at`이 처음 생긴 줄의 seq와 질문 메시지 첫 줄 seq를 비교한다. doc는 사람 메시지가 뒤따르지 않은 가장 늦은 에이전트 메시지의 마크다운 첨부다
+- `link_threads(projects, tracks) -> {thread_id: track}`: tracks = `[{track, short, repo, worktree, branch}]`. 같은 레포(프로젝트 root == 트랙 레포 경로) 안에서 ① 이름이 `<short> · `로 시작 ② PR `head` == branch ③ 첨부 경로가 worktree 안
+- `phase_blocked(text) -> [사유]`: phase index.json에서 status `blocked`인 step의 `blocked_reason`
+- `recent_lines(wakes, ledger, merged, prefixes, n=6) -> [{at, text}]`
+- `count_newer(shas, sha) -> int | None`: 최신부터 늘어선 커밋 목록에서 sha 앞 개수, 없으면 None
+- `render_board(model, width)`: Finn 차례를 빼고, 트랙 묶음의 마지막 줄 아래 `   ⏸ <사유>`를 사유마다 한 줄
+- `render_panel(model, width, rows) -> (lines, row_threads)`: 「3. 전체 구조」 그림 꼴. row_threads는 [n]마다 스레드 id 또는 None. 스레드 링크는 `_fit`로 자른 뒤 OSC 8로 감싼다(자른 뒤 감싸야 닫는 신호가 잘리지 않는다)
+
+셸
+
+- `inbox_load(root) -> {폴더: (project, threads)}`: `~/.plannotator/inbox/projects/*/`. 파일마다 (수정 시각, 크기)가 같으면 지난 결과를 쓴다. 주소는 `inbox.json`의 `url`만 읽는다(다른 칸은 읽지 않는다). 자료 폴더는 `SEAT_INBOX_DIR`로 바꿀 수 있다(테스트)
+- 트랙 정보: `git rev-parse --git-common-dir`의 부모로 트랙 레포를 찾고(worktree 경로로 캐시), `git branch --show-current`로 브랜치를 읽는다
+- `_phase(cwd)`: `branch_phase_names`가 None이면 「단계 ?」, 바뀐 phase가 없으면 「설계 중」, 있으면 그 phase들로 `phase_text`. `phase_index_paths` · `_phases_done`(정리)은 그대로
+- `BoardLoop._once`: 답 대기 = 이어진 스레드에 열린 질문이 있는 트랙의 칸 이름, restarts = 그 트랙 스레드들의 `closed_at` 최대. 「결정 대기」 알림 = 처음 본 열린 질문 중 stopped(첫 바퀴는 울리지 않음)
+- `gh_scan`: 레포마다 `gh pr list --state merged --limit 10 --json number,title,mergedAt`, 하네스 레포에서 `gh api 'repos/{owner}/{repo}/commits?path=plugins/claude-harness/.claude-plugin/plugin.json&per_page=1'` · `gh api 'repos/{owner}/{repo}/commits?per_page=100'`, dotfiles 레포에서 `gh api 'repos/{owner}/{repo}/commits?per_page=100'`과 주 클론 `git rev-parse HEAD`, 볼트 `git -C <secondBrain.path> rev-list --count @{u}..HEAD`. 레포는 지휘 설정 레포의 폴더 이름(`claude-harness` · `claude-dotfiles`)으로 고른다. 설치본은 `installed_plugins.json`의 `claude-harness@jtwjs-plugins` 첫 항목 `version`
+- `cmd_view`: board.json만 읽어 `render_panel`로 그린다. 키는 숫자 1~9 · q · Ctrl-C만 쓴다. 숫자 키는 스레드 id가 `msg_[0-9A-Za-z]{6,64}`일 때만 `["plannotator", "inbox", "--open", id]`를 셸 없이, 입출력을 닫고 새 세션으로 띄운다
+- `cmd_up`: 뿌리 칸을 `right` 0.5로 나눠 오른쪽에 보는 칸, 뿌리 칸을 `down` 0.75로 나눠 아래에 상태판
+
+`board.json` (바뀐 꼴)
+
+```json
+{
+  "at": 0, "conductor": {}, "wakes": {}, "output_today": 0, "warnings": [], "repo_prefixes": [],
+  "tracks": [{"name": "", "track": "", "role": "verify", "state": "idle", "phase": "", "waiting": false,
+              "minutes": 0, "worktree": "~/…", "project": "claude-harness", "thread": "msg_…", "step": "", "blocked": [""]}],
+  "projects": ["claude-harness", "jtwjs-desk", "stack-kits", "claude-dotfiles"],
+  "threads": [{"id": "msg_…", "project": "claude-harness", "name": "", "track": "claude-harness-lrn", "last_at": 0}],
+  "finn": [{"kind": "question", "project": "", "thread": "msg_…", "track": "", "prompt": "", "since": 0, "stopped": false},
+           {"kind": "doc", "project": "", "thread": "", "track": "", "name": "", "open": 1},
+           {"kind": "merge", "project": "", "thread": "", "track": "", "ref": "owner/repo#1", "title": ""},
+           {"kind": "blocked", "project": "", "track": "", "name": "", "minutes": 0}],
+  "done_today": {"decisions": 0, "merges": 0},
+  "recent": [{"at": 0, "text": ""}],
+  "vault": {"ahead": 0}, "harness": {"unreleased": 0, "installed": "0.0.0"}, "dotfiles": {"behind": 0},
+  "inbox": {"ok": true, "url": "http://localhost:0/"},
+  "cleanup": {}, "gh": {"ok": true, "last_ok": 0}
+}
+```
+
+- 지휘 자리 프로젝트의 항목은 `project`가 `"지휘"`다. 못 읽은 수는 `null`이다
+
 ### 11. 공통 관심사
 
+- 보안: Inbox 자료와 `inbox.json`은 읽기만 한다. `inbox.json`의 토큰은 읽지 않고 board.json · 화면에 쓰지 않는다. 숫자 키는 셸을 거치지 않고 스레드 id 꼴을 검사한 뒤에만 부른다. 바깥 글은 지금처럼 화면에 내기 전에 제어 글자(C0 · C1)를 거른다
+- 개인정보: board.json은 이 맥 상태 폴더에만 있다(git 밖). 테스트 자료는 지어낸 글이다. 커밋에 Inbox 원문을 넣지 않는다
+- 운영: Inbox 꼴이 바뀌면 경고 한 줄로 떨어지고 상태판은 돈다. 질문 파일은 지우지 않는다
+- 비용: gh 호출은 5분마다 레포 넷 × 1 + 하네스 2 + dotfiles 1 = 7번(지금 레포 넷 × 1에 머지된 worktree 조회). 열린 PR 조회 넷이 빠지고 머지 목록 넷이 들어온다
+
 ### 12. 배포와 롤백
+
+배포 순서
+
+1. PR을 머지하고 `./sync.sh`로 `~/.config/herdr/seat/seat.py`를 받는다
+2. 상태판 칸에서 Ctrl-C 뒤 같은 `seat.py board …` 명령을 다시 띄운다. 보는 칸 칸에서 q 뒤 `seat.py view`를 다시 띄운다
+3. 지금 지휘 탭을 반반으로 옮긴다: 상태판 칸을 지휘 칸 아래로 옮기고(`herdr pane move <상태판> --target-pane <지휘> --split down --ratio 0.75`) 지휘 탭 가로 나눔을 0.5로 맞춘다(정확한 명령은 실제 환경 step에서 시험 세션으로 확인해 PR 본문에 싣는다)
+4. 사용자가 원하면 `brew uninstall glow librsvg mermaid-cli`와 브라우저 캐시 지우기를 직접 한다
+
+되돌리기
+
+- 이 PR을 되돌리는 커밋을 머지하고 `./sync.sh` 뒤 두 칸을 다시 띄운다. 질문 파일은 지우지 않았으니 옛 상태판이 그대로 읽는다. 배치는 `herdr pane move`로 되돌린다
