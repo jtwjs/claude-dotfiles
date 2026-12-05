@@ -29,10 +29,6 @@ brew install gh        # seat.py · 하네스(인증은 아래 체크리스트�
 brew install --cask ghostty         # ghostty/config.ghostty를 받는 터미널
 # Node(npx) 필요: MCP 서버 context7이 npx로 뜬다(설치 방법은 자유, brew · nvm 등)
 brew install --cask font-d2coding   # Ghostty 한글 글꼴(ghostty/config.ghostty)
-brew install glow      # seat 보는 칸 설계서 글 서식(없으면 원문과 안내 한 줄로 떨어진다)
-brew install librsvg   # seat 보는 칸 SVG 그림(없으면 안내 한 줄로 떨어진다)
-brew install mermaid-cli   # seat 보는 칸 설계서 mermaid 그림(없으면 코드 그대로와 안내 한 줄로 떨어진다)
-"$(brew --prefix node)/bin/node" "$(brew --prefix mermaid-cli)"/libexec/lib/node_modules/@mermaid-js/mermaid-cli/node_modules/.bin/puppeteer browsers install chrome-headless-shell   # mmdc가 쓰는 브라우저(brew는 받지 않는다. 셸 Node 18의 npx로는 문법 에러)
 bun add -g ccstatusline@2.2.19
 curl -fsSL https://plannotator.ai/install.sh -o /tmp/pn-install.sh && bash /tmp/pn-install.sh --minimal --verify-attestation   # plannotator 바이너리만(훅·설정은 플러그인이 맡는다)
 git clone https://github.com/jtwjs/claude-dotfiles.git ~/orca/claude-dotfiles

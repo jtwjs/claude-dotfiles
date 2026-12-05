@@ -7,16 +7,12 @@
 from __future__ import annotations
 
 import argparse
-import base64
 import glob
-import hashlib
 import json
 import os
 import re
 import shlex
 import shutil
-import signal
-import struct
 import subprocess
 import sys
 import tempfile
@@ -1936,52 +1932,7 @@ def cmd_bar(a) -> int:
 
 # ---- 보는 칸 (seat.py view): 읽기 전용 터미널 앱. curses 없이 직접 그린다 ----
 
-_FENCE_RE = re.compile(r"\s{0,3}(`{3,}|~{3,})")
-_IMAGE_LINE_RE = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 _ANSI_TOKEN_RE = re.compile(r"\x1b\[[0-9;:?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
-
-
-def split_doc(text: str) -> List[Tuple[str, str]]:
-    """설계서 글 → (text, 글 덩어리) · (image, 그림 줄) · (mermaid, 울타리까지 든 블록 원문).
-    그림 줄은 코드 울타리 밖에서 줄 전체가 이미지 하나인 줄. mermaid 블록은 여는 줄 정보 글이 mermaid인 닫힌 울타리.
-    빈칸 · 빈 줄만 있는 글 덩어리는 넣지 않는다."""
-    out: List[Tuple[str, str]] = []
-    buf: List[str] = []
-    fence: Optional[str] = None
-    mmd: Optional[int] = None  # 지금 mermaid 블록이 buf에서 시작한 자리
-
-    def flush():
-        if buf and "\n".join(buf).strip():
-            out.append(("text", "\n".join(buf)))
-        buf.clear()
-
-    for line in text.splitlines():
-        m = _FENCE_RE.match(line)
-        if fence is None and m:
-            fence = m.group(1)[0] * 3
-            if line[m.end():].strip() == "mermaid":
-                mmd = len(buf)
-        elif fence is not None and m and m.group(1).startswith(fence):
-            fence = None
-            if mmd is not None:
-                block = buf[mmd:] + [line]
-                del buf[mmd:]
-                mmd = None
-                flush()
-                out.append(("mermaid", "\n".join(block)))
-                continue
-        elif fence is None and _IMAGE_LINE_RE.fullmatch(line.strip()):
-            flush()
-            out.append(("image", line.strip()))
-            continue
-        buf.append(line)
-    flush()
-    return out
-
-
-def _mermaid_source(block: str) -> str:
-    """split_doc의 mermaid 블록(여는 · 닫는 울타리 포함) → 안쪽 원문."""
-    return "\n".join(block.splitlines()[1:-1])
 
 
 def clip_ansi(line: str, width: int) -> str:
@@ -2043,78 +1994,6 @@ def safe_term(s: str) -> str:
     return "".join(out)
 
 
-GLOW_TIMEOUT_S = 10
-GLOW_MISSING = "서식을 보려면 glow가 필요하다: brew install glow"
-
-# ---- 보는 칸 그림: worktree 안 PNG · SVG를 Kitty 그래픽으로 ----
-
-RSVG_TIMEOUT_S = 10
-RSVG_WIDTH = 1600
-RSVG_MISSING = "SVG를 그리려면 rsvg-convert가 필요하다: brew install librsvg"
-MMDC_TIMEOUT_S = 60  # mmdc는 브라우저를 띄워 그려서 rsvg보다 오래 걸린다(추정)
-MMDC_WIDTH = 1600  # --size(가로 최대). mermaid-cli 12.2.0에는 -w가 없다(종료 1, 2026-12-06 실측)
-MMDC_TERM_WAIT_S = 3  # SIGTERM 뒤 puppeteer가 브라우저를 끌 때까지 기다리는 시간
-MMDC_MISSING = "mermaid 그림을 보려면 mmdc가 필요하다: brew install mermaid-cli"
-MMDC_BUSY = "mermaid 그림 만드는 중"
-MMDC_FAILED = "mermaid 그림 변환 실패"
-KITTY_CHUNK = 4096
-KITTY_DELETE = b"\x1b_Ga=d\x1b\\"
-_PNG_SIG = b"\x89PNG\r\n\x1a\n"
-
-
-def image_path(doc_path: str, link: str, root: str) -> Tuple[Optional[str], str]:
-    """그림 링크 → (풀린 실제 경로 또는 None, ok · outside · missing). 파일을 열지 않는다(realpath · stat만)."""
-    if "://" in link or os.path.isabs(link):
-        return None, "outside"
-    real = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(doc_path)), link))
-    top = os.path.realpath(root)
-    if real != top and not real.startswith(top.rstrip(os.sep) + os.sep):
-        return None, "outside"
-    if not os.path.isfile(real):
-        return None, "missing"
-    return real, "ok"
-
-
-def png_size(data: bytes) -> Optional[Tuple[int, int]]:
-    """PNG 머리(IHDR)의 (가로, 세로). PNG가 아니면 None."""
-    if len(data) < 24 or not data.startswith(_PNG_SIG) or data[12:16] != b"IHDR":
-        return None
-    w, h = struct.unpack(">II", data[16:24])
-    return (w, h) if w > 0 and h > 0 else None
-
-
-def fit_cells(img_w: int, img_h: int, cols: int, rows: int, cell_w: int, cell_h: int) -> Tuple[int, int]:
-    """비율을 지켜 cols × rows 칸 안에 맞는 (c, r). 둘 다 1 이상."""
-    cols, rows = max(1, cols), max(1, rows)
-    scale = min(cols * cell_w / img_w, rows * cell_h / img_h)
-    c = min(cols, max(1, int(round(img_w * scale / cell_w))))
-    r = min(rows, max(1, int(round(img_h * scale / cell_h))))
-    return c, r
-
-
-def kitty_chunks(png: bytes, c: int, r: int) -> List[bytes]:
-    """PNG를 Kitty 그래픽 신호 덩어리로. 덩어리마다 base64 4096바이트 이하, 마지막만 m=0."""
-    data = base64.b64encode(png)
-    pieces = [data[i:i + KITTY_CHUNK] for i in range(0, len(data), KITTY_CHUNK)] or [b""]
-    out = []
-    for i, piece in enumerate(pieces):
-        more = b"1" if i < len(pieces) - 1 else b"0"
-        head = b"a=T,f=100,c=%d,r=%d,q=2,m=%s" % (c, r, more) if i == 0 else b"m=" + more
-        out.append(b"\x1b_G" + head + b";" + piece + b"\x1b\\")
-    return out
-
-
-def _git_root(path: str) -> str:
-    """path가 든 worktree 루트(.git이 있는 가장 가까운 위 폴더). 없으면 path의 폴더."""
-    start = d = os.path.dirname(os.path.realpath(path))
-    while True:
-        if os.path.exists(os.path.join(d, ".git")):
-            return d
-        up = os.path.dirname(d)
-        if up == d:
-            return start
-        d = up
-
 VIEW_POLL_S = 0.5  # 키가 없어도 이 간격으로 파일 수정 시각을 본다
 VIEW_ESC_WAIT_S = 0.05  # Esc 뒤 이만큼 글자가 없으면 Esc 하나(화살표 신호와 가른다)
 _VIEW_KEYS = {b"\x1b[A": "up", b"\x1b[B": "down", b"\x1b[C": "right", b"\x1b[D": "left",
@@ -2163,22 +2042,6 @@ def _item_key(item: dict) -> str:
     return f"p:{item.get('repo')}#{item.get('number')}"
 
 
-def _newest_doc(worktree) -> Optional[str]:
-    if not isinstance(worktree, str):
-        return None
-    root = os.path.expanduser(worktree)
-    docs = glob.glob(os.path.join(glob.escape(root), "docs", "*", "DESIGN-DOC.md"))
-    best = None
-    for d in docs:
-        try:
-            m = os.path.getmtime(d)
-        except OSError:
-            continue
-        if best is None or m > best[0]:
-            best = (m, d)
-    return best[1] if best else None
-
-
 class Viewer:
     """보는 칸 상태와 그리기. 파일은 읽기만 한다."""
 
@@ -2189,27 +2052,9 @@ class Viewer:
         self.board: Optional[dict] = None
         self.questions = questions_state([])
         self._mtimes: Dict[str, Optional[float]] = {}
-        self.tab = "finn"
         self.selected: Optional[str] = None  # 고른 항목 열쇠(목록이 바뀌어도 같은 항목을 따라간다)
         self.initial: Optional[set] = None  # 켤 때 있던 질문 이름표
         self.visited: set = set()  # 고른 적 있는 질문 이름표
-        self.message = ""
-        self.doc_override: Optional[Tuple[str, str]] = None  # (트랙, 경로) 질문에서 Enter로 연 설계서
-        self.doc_index = 0
-        self.doc_open = False  # 설계서 탭: False면 목록, True면 상세(본문)
-        self._summaries: Dict[str, Tuple[List[str], Tuple[str, int]]] = {}  # 경로 → (원문 줄, (제목, 그림 수))
-        self.scroll = 0
-        self._doc_cache: Dict[str, Tuple[float, List[str]]] = {}
-        self._glow_cache: Dict[Tuple[str, int], List[str]] = {}  # (덩어리 sha256, 너비) → 줄(메모리에만)
-        self._image_rows: List[int] = []  # 지금 설계서 몸통에서 그림 줄 자리
-        self._image_links: List[str] = []  # 같은 순서의 그림 링크(mermaid 블록이면 그 원문 블록)
-        self._image_mmd: List[bool] = []  # 같은 순서로, mermaid 블록인가
-        self._mmd_failed: set = set()  # 변환이 실패한 mermaid 원문 sha256(이 보는 칸이 도는 동안 코드 그대로)
-        self.pending_mmd: Optional[str] = None  # 안내 줄을 그린 뒤 변환할 mermaid 원문
-        self.showing: Optional[bytes] = None  # 지금 보이는 그림 PNG
-        self.drawn_at: Optional[Tuple[int, int]] = None  # 그림을 그린 칸 크기(바뀌면 다시 그린다)
-        self.dismissed = False  # 그림을 막 닫았다(지우는 신호 · 글 화면 다시 그리기)
-        self.page = 10
 
     # ── 읽기 ──
     def _mtime(self, path: str) -> Optional[float]:
@@ -2256,336 +2101,19 @@ class Viewer:
         return (item.get("kind") == "question" and self.initial is not None and label not in self.initial
                 and label not in self.visited)
 
-    def track_docs(self) -> List[Tuple[str, str]]:
-        prefixes = (self.board or {}).get("repo_prefixes") or []
-        out = []
-        tracks = (self.board or {}).get("tracks")
-        for t in tracks if isinstance(tracks, list) else []:
-            if not isinstance(t, dict):
-                continue
-            doc = _newest_doc(t.get("worktree"))
-            if doc and doc not in [d for _, d in out]:
-                out.append((_short_track(str(t.get("track") or t.get("name") or ""), prefixes), doc))
-        return out
-
-    def current_doc(self) -> Optional[Tuple[str, str]]:
-        if self.doc_override:
-            return self.doc_override
-        docs = self.track_docs()
-        if not docs:
-            return None
-        self.doc_index %= len(docs)
-        return docs[self.doc_index]
-
-    def doc_lines(self, path: str) -> Optional[List[str]]:
-        m = self._mtime(path)
-        if m is None:
-            return None
-        cached = self._doc_cache.get(path)
-        if cached and cached[0] == m:
-            return cached[1]
-        try:
-            with open(path, encoding="utf-8", errors="replace") as f:
-                lines = f.read().expandtabs(4).splitlines()
-        except OSError:
-            return None
-        self._doc_cache[path] = (m, lines)
-        return lines
-
     # ── 키 ──
     def key(self, k: str) -> bool:
         """키 하나를 처리한다. 돌려줌: 끝내나."""
-        self.message = ""
         if k == "quit":
             return True
-        if self.showing is not None:  # 그림을 보는 중이면 어떤 키든 닫기만 한다
-            self.showing, self.drawn_at, self.dismissed = None, None, True
-            return False
-        if k == "tab":
-            self.tab = "doc" if self.tab == "finn" else "finn"
-            self.doc_override = None
-            self.doc_open = False
-            self.scroll = 0
-            return False
-        if self.tab == "finn":
-            items = self.items()
-            if k in ("up", "down") and items:
-                i = self._sel_index(items) + (1 if k == "down" else -1)
-                i = max(0, min(len(items) - 1, i))
-                self.selected = _item_key(items[i])
-                if items[i].get("kind") == "question":
-                    self.visited.add(items[i].get("label"))
-            elif k == "enter" and items:
-                item = items[self._sel_index(items)]
-                self.selected = _item_key(item)
-                if item.get("kind") == "question":
-                    self.visited.add(item.get("label"))
-                ask = self.questions["asks"].get(item.get("label")) if item.get("kind") == "question" else None
-                doc = (ask or {}).get("doc")
-                path = os.path.expanduser(doc) if isinstance(doc, str) and doc else None
-                if path is None or not os.path.isfile(path):
-                    self.message = "근거 설계서 없음"
-                else:
-                    prefixes = (self.board or {}).get("repo_prefixes") or []
-                    self.doc_override = (_short_track(str(item.get("track") or ""), prefixes), path)
-                    self.tab = "doc"
-                    self.doc_open = True
-                    self.scroll = 0
-            return False
-        # 설계서 탭 — 목록
-        if not self.doc_open:
-            if k == "esc":
-                self.tab = "finn"
-            elif k in ("up", "down"):
-                n = len(self.track_docs())
-                self.doc_index = max(0, min(n - 1, self.doc_index + (1 if k == "down" else -1)))
-            elif k == "enter" and self.track_docs():
-                self.doc_open = True
-                self.scroll = 0
-            return False
-        # 설계서 탭 — 상세
-        if k == "esc":
-            self.doc_open = False
-            self.doc_override = None
-            self.scroll = 0
-        elif k in ("left", "right") and not self.doc_override:
-            self.doc_index += 1 if k == "right" else -1
-            self.scroll = 0
-        elif k == "up":
-            self.scroll = max(0, self.scroll - 1)
-        elif k == "down":
-            self.scroll += 1
-        elif k == "pgup":
-            self.scroll = max(0, self.scroll - self.page)
-        elif k in ("pgdn", "space"):
-            self.scroll += self.page
-        elif k == "enter" and self._image_rows:
-            i = min(range(len(self._image_rows)), key=lambda j: abs(self._image_rows[j] - self.scroll))
-            if self._image_mmd[i]:
-                self.open_mermaid(_mermaid_source(self._image_links[i]))
-            else:
-                self.open_image(self._image_links[i])
-        elif k == "next":
-            self.scroll = next((r for r in self._image_rows if r > self.scroll), self.scroll)
-        elif k == "prev":
-            self.scroll = next((r for r in reversed(self._image_rows) if r < self.scroll), self.scroll)
+        items = self.items()
+        if k in ("up", "down") and items:
+            i = self._sel_index(items) + (1 if k == "down" else -1)
+            i = max(0, min(len(items) - 1, i))
+            self.selected = _item_key(items[i])
+            if items[i].get("kind") == "question":
+                self.visited.add(items[i].get("label"))
         return False
-
-    # ── 그림 ──
-    def open_image(self, link: str) -> None:
-        """그림 줄 링크를 PNG로 풀어 self.showing에 둔다. 안 되면 안내 한 줄(self.message)."""
-        cur = self.current_doc()
-        if cur is None:
-            return
-        path, why = image_path(cur[1], link, _git_root(cur[1]))
-        if why == "outside":
-            self.message = "worktree 밖 그림"
-            return
-        if path is None:
-            self.message = f"그림 파일 없음: {link}"
-            return
-        try:
-            with open(path, "rb") as f:
-                data = f.read()
-        except OSError:
-            self.message = f"그림 파일 없음: {link}"
-            return
-        if path.lower().endswith(".svg"):
-            data = self._svg_png(path, data, link)
-            if data is None:
-                return
-        if png_size(data) is None:
-            self.message = f"그림 변환 실패: {link}"
-            return
-        self.showing, self.drawn_at = data, None
-
-    def _mmd_cache(self, src: str) -> str:
-        return os.path.join(self.state, "img", "mmd-" + hashlib.sha256(src.encode("utf-8")).hexdigest() + ".png")
-
-    def open_mermaid(self, src: str) -> None:
-        """캐시가 있으면 바로 보이고, 없으면 안내 줄을 먼저 그리게 하고 변환을 미룬다(run_pending)."""
-        if os.path.isfile(self._mmd_cache(src)):
-            self._show_mermaid(src)
-            return
-        self.message = MMDC_BUSY
-        self.pending_mmd = src
-
-    def run_pending(self) -> None:
-        """미룬 mermaid 변환을 한다. 화면 그리기 뒤에 부른다(안내 줄이 먼저 보인다)."""
-        src, self.pending_mmd = self.pending_mmd, None
-        if src is None:
-            return
-        cache = self._mmd_cache(src)
-        if not os.path.isfile(cache) and not self._convert_mermaid(src, cache):
-            self._mmd_failed.add(hashlib.sha256(src.encode("utf-8")).hexdigest())
-            self.message = MMDC_FAILED
-            return
-        self.message = ""
-        self._show_mermaid(src)
-
-    def _show_mermaid(self, src: str) -> None:
-        try:
-            with open(self._mmd_cache(src), "rb") as f:
-                data = f.read()
-        except OSError:
-            data = b""
-        if png_size(data) is None:
-            self._mmd_failed.add(hashlib.sha256(src.encode("utf-8")).hexdigest())
-            self.message = MMDC_FAILED
-            return
-        self.showing, self.drawn_at = data, None
-
-    @staticmethod
-    def _convert_mermaid(src: str, cache: str) -> bool:
-        """원문을 같은 폴더 임시 .mmd 파일로 넘겨 mmdc로 임시 PNG를 만들고, 끝까지 된 PNG만 캐시 이름으로 옮긴다.
-        원문은 셸 · 인자에 넣지 않는다. 실패 · 시간 초과면 임시 파일을 지운다."""
-        tmps: List[str] = []
-        try:
-            folder = os.path.dirname(cache)
-            os.makedirs(folder, exist_ok=True)
-            fd, mmd = tempfile.mkstemp(dir=folder, prefix=".", suffix=".mmd")
-            tmps.append(mmd)
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(src + "\n")
-            fd, png = tempfile.mkstemp(dir=folder, prefix=".", suffix=".png")
-            os.close(fd)
-            tmps.append(png)
-            # mmdc는 브라우저(puppeteer)를 새 프로세스 묶음으로 띄워 묶음째 SIGKILL해도 브라우저엔 닿지 않는다.
-            # 시간 초과 · 끝내기면 SIGTERM으로 puppeteer가 브라우저를 끄게 하고, 그래도 남으면 SIGKILL한다
-            p = subprocess.Popen(["mmdc", "-i", mmd, "-o", png, "--size", str(MMDC_WIDTH)], stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-            try:
-                code = p.wait(timeout=MMDC_TIMEOUT_S)
-            finally:
-                if p.poll() is None:
-                    try:
-                        os.killpg(p.pid, signal.SIGTERM)
-                        p.wait(timeout=MMDC_TERM_WAIT_S)
-                    except (OSError, subprocess.TimeoutExpired):
-                        pass
-                    try:
-                        os.killpg(p.pid, signal.SIGKILL)
-                    except OSError:
-                        pass
-                    p.wait()
-            with open(png, "rb") as f:
-                ok = code == 0 and png_size(f.read(24)) is not None
-            if ok:
-                os.replace(png, cache)
-                tmps.remove(png)
-            return ok
-        except (OSError, subprocess.TimeoutExpired):
-            return False
-        finally:
-            for t in tmps:
-                try:
-                    os.unlink(t)
-                except OSError:
-                    pass
-
-    @staticmethod
-    def _convert_svg(path: str, cache: str) -> bool:
-        """rsvg-convert로 같은 폴더 임시 파일에 쓰고, 끝까지 된 PNG만 캐시 이름으로 옮긴다.
-        실패 · 시간 초과 · 끝내기(SystemExit)면 임시 파일을 지운다(subprocess.run이 자식을 먼저 죽인다)."""
-        tmp = None
-        try:
-            os.makedirs(os.path.dirname(cache), exist_ok=True)
-            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(cache), prefix=".", suffix=".png")
-            os.close(fd)
-            r = subprocess.run(["rsvg-convert", "-w", str(RSVG_WIDTH), "-o", tmp, path],
-                               capture_output=True, timeout=RSVG_TIMEOUT_S)
-            with open(tmp, "rb") as f:
-                ok = r.returncode == 0 and png_size(f.read(24)) is not None
-            if ok:
-                os.replace(tmp, cache)
-                tmp = None
-            return ok
-        except (OSError, subprocess.TimeoutExpired):
-            return False
-        finally:
-            if tmp is not None:
-                try:
-                    os.unlink(tmp)
-                except OSError:
-                    pass
-
-    def _svg_png(self, path: str, svg: bytes, link: str) -> Optional[bytes]:
-        """SVG → PNG(상태 폴더 img/<sha256>.png에 캐시). 실패면 안내 한 줄과 None."""
-        cache = os.path.join(self.state, "img", hashlib.sha256(svg).hexdigest() + ".png")
-        if not os.path.isfile(cache):
-            if shutil.which("rsvg-convert") is None:
-                self.message = RSVG_MISSING
-                return None
-            if not self._convert_svg(path, cache):
-                self.message = f"그림 변환 실패: {link}"
-                return None
-        try:
-            with open(cache, "rb") as f:
-                return f.read()
-        except OSError:
-            self.message = f"그림 변환 실패: {link}"
-            return None
-
-    # ── 설계서 글 서식 ──
-    def _glow(self, chunk: str, width: int) -> List[str]:
-        """글 덩어리 하나를 glow로 그린다. 같은 덩어리 · 같은 너비면 다시 부르지 않는다(실패도 기억)."""
-        key = (hashlib.sha256(chunk.encode("utf-8")).hexdigest(), width)
-        if key in self._glow_cache:
-            return self._glow_cache[key]
-        try:
-            r = subprocess.run(["glow", "-s", "dark", "-w", str(max(1, width - 2)), "-"], input=chunk,
-                               capture_output=True, text=True, encoding="utf-8", errors="replace",
-                               timeout=GLOW_TIMEOUT_S)
-            ok = r.returncode == 0
-            out = r.stdout.splitlines() if ok else []
-        except (OSError, subprocess.TimeoutExpired):
-            ok, out = False, []
-        lines = out if ok else chunk.splitlines() + ["글 서식 실패"]
-        self._glow_cache[key] = lines
-        return lines
-
-    def render_doc(self, raw: List[str], width: int) -> List[str]:
-        """설계서 원문 줄 → 화면 몸통 줄. glow가 없으면 원문과 설치 안내 한 줄.
-        mermaid 블록은 mmdc가 있으면 그림 줄, 없거나 변환이 실패했으면 앞뒤 글과 한 덩어리로 코드 그대로."""
-        has_glow = shutil.which("glow") is not None
-        body: List[str] = [] if has_glow else [GLOW_MISSING]
-        parts = split_doc("\n".join(raw))
-        has_mmd = any(k == "mermaid" for k, _ in parts)
-        has_mmdc = has_mmd and shutil.which("mmdc") is not None
-        if has_mmd and not has_mmdc:
-            body.append(MMDC_MISSING)
-        merged: List[Tuple[str, str]] = []
-        for kind, value in parts:
-            if kind == "mermaid" and not (
-                    has_mmdc and hashlib.sha256(_mermaid_source(value).encode("utf-8")).hexdigest()
-                    not in self._mmd_failed):
-                kind = "text"
-            if kind == "text" and merged and merged[-1][0] == "text":
-                merged[-1] = ("text", merged[-1][1] + "\n" + value)
-            else:
-                merged.append((kind, value))
-        self._image_rows = []
-        self._image_links = []
-        self._image_mmd = []
-        n = 0
-        for kind, value in merged:
-            if kind in ("image", "mermaid"):
-                n += 1
-                if kind == "mermaid":
-                    link, alt = value, "mermaid"
-                else:
-                    m = _IMAGE_LINE_RE.fullmatch(value)
-                    link = m.group(2) if m else value
-                    alt = (m.group(1) if m else "") or os.path.basename(link)
-                self._image_rows.append(len(body))
-                self._image_links.append(link)
-                self._image_mmd.append(kind == "mermaid")
-                body.append(f"그림 {n} · {alt} · Enter로 보기")
-            elif has_glow:
-                body += self._glow(value, width)
-            else:
-                body += value.splitlines()
-        return body
 
     # ── 그리기 ──
     def _stale(self, now: float) -> str:
@@ -2600,9 +2128,7 @@ class Viewer:
         return left
 
     def _finn_lines(self, width: int, now: float) -> List[str]:
-        stale = self._stale(now)
-        right = "  ".join(x for x in (stale, "Tab 바꿈 · Enter 근거") if x)
-        lines = [self._head("[Finn 차례]  설계서", right, width)]
+        lines = [self._head("Finn 차례", self._stale(now), width)]
         if self.board is None:
             lines.append("상태판 기록 없음")
             return lines
@@ -2662,67 +2188,8 @@ class Viewer:
             out.append(f"답: 지휘 채팅에 「{label} {rec}」")
         return out
 
-    def _summary(self, path: str) -> Tuple[str, int]:
-        """목록 한 줄 재료: (제목, 그림 수). 제목은 울타리 밖 첫 `# ` 줄, 없으면 설계서 폴더 이름. glow는 부르지 않는다."""
-        folder = os.path.basename(os.path.dirname(path))
-        raw = self.doc_lines(path)
-        if raw is None:
-            return folder, 0
-        cached = self._summaries.get(path)
-        if cached and cached[0] is raw:
-            return cached[1]
-        title, fence = "", None
-        for line in raw:
-            m = _FENCE_RE.match(line)
-            if fence is None and m:
-                fence = m.group(1)[0] * 3
-            elif fence is not None:
-                if m and m.group(1).startswith(fence):
-                    fence = None
-            elif line.startswith("# ") and line[2:].strip():
-                title = line[2:].strip()
-                break
-        figs = sum(1 for kind, _ in split_doc("\n".join(raw)) if kind in ("image", "mermaid"))
-        out = (title or folder, figs)
-        self._summaries[path] = (raw, out)
-        return out
-
-    def _list_lines(self, width: int) -> List[str]:
-        lines = [self._head(" Finn 차례  [설계서]", "↑↓ 고르기 · Enter 열기", width)]
-        docs = self.track_docs()
-        if not docs:
-            lines.append("열린 트랙 설계서 없음")
-            return lines
-        self.doc_index = max(0, min(len(docs) - 1, self.doc_index))
-        for i, (track, path) in enumerate(docs):
-            title, figs = self._summary(path)
-            mark = "●" if i == self.doc_index else " "
-            lines.append(f"{mark} {track}  {title}" + (f"  그림 {figs}" if figs else ""))
-        return lines
-
-    def _doc_lines(self, width: int, rows: int) -> List[str]:
-        cur = self.current_doc()
-        left = " Finn 차례  [설계서]" + (f"  {cur[0]} {os.path.basename(cur[1])}" if cur else "")
-        if cur is None:
-            return [left, "열린 트랙 설계서 없음"]
-        raw = self.doc_lines(cur[1])
-        if raw is None:
-            return [left, "근거 설계서 없음"]
-        body = self.render_doc(raw, width)
-        figs = f"그림 {len(self._image_rows)}개 · n/p로 이동" if self._image_rows else ""
-        self.page = max(1, rows - 2)
-        self.scroll = max(0, min(self.scroll, max(0, len(body) - (rows - 1))))
-        return [self._head(left, figs, width)] + body[self.scroll:self.scroll + rows - 1]
-
     def frame(self, width: int, rows: int, now: float) -> List[str]:
-        if self.tab == "finn":
-            lines = self._finn_lines(width, now)
-        elif self.doc_open:
-            lines = self._doc_lines(width, rows)
-        else:
-            lines = self._list_lines(width)
-        if self.message:
-            lines = lines[:rows - 1] + [""] * (rows - 1 - len(lines)) + [self.message]
+        lines = self._finn_lines(width, now)
         # 화면 줄이 모두 지나는 한 곳: 바깥 글의 신호를 거른 뒤 신호는 0칸으로 세어 자른다
         lines = [clip_ansi(safe_term(l), width) for l in lines[:rows]]
         return lines + [""] * (rows - len(lines))
@@ -2737,29 +2204,6 @@ def _write_all(fd: int, data: bytes) -> None:
         except InterruptedError:
             continue
         view = view[n:]
-
-
-def _cell_px(fd: int) -> Tuple[int, int]:
-    """글자 칸 하나의 픽셀 (가로, 세로). 터미널이 0을 주면 1 : 2로 본다."""
-    import fcntl
-    import termios
-    try:
-        rows, cols, xpx, ypx = struct.unpack("HHHH", fcntl.ioctl(fd, termios.TIOCGWINSZ, b"\0" * 8))
-    except OSError:
-        return 10, 20
-    if rows and cols and xpx and ypx:
-        return max(1, xpx // cols), max(1, ypx // rows)
-    return 10, 20
-
-
-def _view_image(fd: int, viewer: "Viewer", width: int, rows: int, redraw: bool) -> None:
-    """그림을 화면을 지우고 그린다. 크기가 바뀌어 다시 그리면 앞 그림을 먼저 지운다."""
-    w, h = png_size(viewer.showing or b"") or (1, 1)
-    cw, ch = _cell_px(fd)
-    c, r = fit_cells(w, h, width, max(1, rows - 1), cw, ch)  # 맨 아래 한 줄은 남겨 화면이 밀리지 않게
-    out = (KITTY_DELETE if redraw else b"") + b"\x1b[2J\x1b[H" + b"".join(kitty_chunks(viewer.showing or b"", c, r))
-    _write_all(fd, out)
-    viewer.drawn_at = (width, rows)
 
 
 def _view_draw(fd: int, lines: List[str]) -> None:
@@ -2797,27 +2241,14 @@ def cmd_view(a) -> int:
             changed = viewer.reload()
             size = shutil.get_terminal_size((80, 24))
             width, rows = max(10, size.columns), max(3, size.lines)
-            was_resized = resized[0]
             if resized[0]:
                 resized[0] = False
                 last = None
-                if viewer.showing is None:
-                    _write_all(fout, b"\x1b[2J")
-            if viewer.dismissed:
-                viewer.dismissed = False
-                last = None
-                _write_all(fout, KITTY_DELETE + b"\x1b[2J")
-            if viewer.showing is not None:
-                if viewer.drawn_at != (width, rows) or was_resized:
-                    _view_image(fout, viewer, width, rows, redraw=viewer.drawn_at is not None)
-            else:
-                frame = viewer.frame(width, rows, time.time())
-                if changed or frame != last:
-                    _view_draw(fout, frame)
-                    last = frame
-            if viewer.pending_mmd is not None:  # 안내 줄을 그린 뒤 변환(몇 초 걸릴 수 있다)
-                viewer.run_pending()
-                continue
+                _write_all(fout, b"\x1b[2J")
+            frame = viewer.frame(width, rows, time.time())
+            if changed or frame != last:
+                _view_draw(fout, frame)
+                last = frame
             try:
                 ready, _, _ = select.select([fin], [], [], VIEW_POLL_S)
             except InterruptedError:
@@ -2844,7 +2275,7 @@ def cmd_view(a) -> int:
     finally:
         # q · 예외 · Ctrl-C · SIGTERM 모두 터미널을 되돌린다
         try:
-            _write_all(fout, (KITTY_DELETE if viewer.showing is not None else b"") + b"\x1b[0m\x1b[?25h\x1b[?1049l")
+            _write_all(fout, b"\x1b[0m\x1b[?25h\x1b[?1049l")
         except OSError:
             pass
         if old is not None:
@@ -2881,7 +2312,7 @@ def _parser() -> argparse.ArgumentParser:
     lb = sub.add_parser("label", help="이름표의 질문을 JSON으로 낸다")
     lb.add_argument("label")
     sub.add_parser("bar", help="탭 줄 오른쪽 한 줄(board.json만 읽는다)")
-    sub.add_parser("view", help="보는 칸: Finn 차례 · 설계서(읽기 전용)")
+    sub.add_parser("view", help="보는 칸: Finn 차례(읽기 전용)")
     for sp in (up, tr, bd):
         sp.add_argument("--session")
     for sp in (up, tr):
