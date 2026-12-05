@@ -100,7 +100,8 @@
       "step": 12,
       "name": "viewer-app",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 b7cc04a"
     },
     {
       "step": 13,
