@@ -28,9 +28,9 @@
     {
       "step": 4,
       "name": "seat-up-layout",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 a3b6257"
+      "summary": "테스트 a3b6257 · 구현 2279c15 — seat up 지휘 탭 세 칸, 판정 둘 통과(전체 162개, 통합 테스트 건너뜀 0). 이름 붙인 세션 실측: 120x40에서 지휘 48칸(40%) · 상태판 10줄 · 보는 칸 30줄(25:75)"
     },
     {
       "step": 5,
