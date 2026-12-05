@@ -1331,6 +1331,138 @@ def cmd_board(h: Herdr, a) -> int:
         return 0
 
 
+# ---- 지휘 설정 · 머지된 worktree 찾기 · 검사 수 (셸, 아무것도 지우지 않는다) ----
+
+SCAN_TIMEOUT_S = 10
+
+
+def conductor_conf() -> Optional[dict]:
+    """지휘 설정 → {"seat": 실제 경로, "repos": [실제 경로 …]}. 없거나 깨졌으면 None."""
+    path = os.environ.get("SEAT_CONDUCTOR_CONF") or os.path.expanduser("~/.claude/conductor.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("repos"), list):
+        return None
+
+    def real(p) -> str:
+        return os.path.realpath(os.path.expanduser(str(p)))
+
+    seat_dir = data.get("seat")
+    return {"seat": real(seat_dir) if seat_dir else None,
+            "repos": [real(r) for r in data["repos"] if isinstance(r, str) and r]}
+
+
+def _run(args: List[str], cwd: Optional[str] = None) -> Optional[str]:
+    """바깥 명령 출력. 실행 파일 없음 · 시간 초과 · 종료 0 아님이면 None."""
+    try:
+        r = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=SCAN_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+class _GhFailed(Exception):
+    pass
+
+
+def _gh_json(args: List[str], cwd: str) -> list:
+    out = _run(["gh", *args], cwd)
+    if out is None:
+        raise _GhFailed(" ".join(args))
+    try:
+        data = json.loads(out)
+    except ValueError:
+        raise _GhFailed(" ".join(args))
+    if not isinstance(data, list):
+        raise _GhFailed(" ".join(args))
+    return data
+
+
+def gh_scan(conf: dict, prev: Optional[dict], now: float) -> dict:
+    """머지 대기 PR과 지울 worktree 후보. gh가 하나라도 실패하면 이전 값을 그대로 두고 ok=False."""
+    prs: List[dict] = []
+    candidates: List[dict] = []
+    try:
+        for repo in conf.get("repos") or []:
+            porcelain = _run(["git", "-C", repo, "worktree", "list", "--porcelain"])
+            if porcelain is None:
+                continue  # git이 실패한 레포만 건너뛴다
+            name = os.path.basename(repo.rstrip("/"))
+            for pr in _gh_json(["pr", "list", "--state", "open", "--json", "number,title,isDraft,headRefName"], repo):
+                if isinstance(pr, dict) and not pr.get("isDraft"):
+                    prs.append({"repo": name, "number": pr.get("number"), "title": pr.get("title")})
+            worktrees = parse_worktrees(porcelain)
+            for w in worktrees:
+                w["path"] = os.path.realpath(w["path"])
+            merged: Dict[str, str] = {}
+            dirty = set()
+            for w in worktrees:
+                if w["main"] or not w["branch"]:
+                    continue
+                got = _gh_json(["pr", "list", "--head", w["branch"], "--state", "merged",
+                                "--json", "number,headRefOid,mergedAt", "--limit", "1"], repo)
+                if got and isinstance(got[0], dict) and got[0].get("headRefOid"):
+                    merged[w["branch"]] = got[0]["headRefOid"]
+                status = _run(["git", "-C", w["path"], "status", "--porcelain"])
+                if status is None or status.strip():
+                    dirty.add(w["path"])  # 상태를 못 읽으면 바뀐 파일이 있다고 본다
+            for w in cleanup_candidates(worktrees, merged, dirty, conf.get("seat") or ""):
+                candidates.append({"repo": name, "path": w["path"]})
+    except _GhFailed:
+        prev = prev or {}
+        return {"ok": False, "last_ok": prev.get("last_ok"), "prs": prev.get("prs") or [],
+                "candidates": prev.get("candidates") or []}
+    return {"ok": True, "last_ok": now, "prs": prs, "candidates": candidates}
+
+
+def _ps_rows() -> List[Tuple[int, int, str]]:
+    """하네스 verify_busy.py와 같은 꼴. CLAUDE_VERIFY_PS 파일이 있으면 그 줄들."""
+    fake = os.environ.get("CLAUDE_VERIFY_PS")
+    if fake:
+        try:
+            with open(fake, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+        except OSError:
+            return []
+    else:
+        out = _run(["ps", "-Ao", "pid=,ppid=,command="])
+        lines = out.splitlines() if out is not None else []
+    rows = []
+    for i, line in enumerate(lines):
+        parts = line.split(None, 2)
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+            rows.append((int(parts[0]), int(parts[1]), parts[2]))
+        elif line.strip():
+            rows.append((-1 - i, 0, line))
+    return rows
+
+
+def verify_count(conf: dict) -> Tuple[int, int]:
+    """(도는 검사 수, 상한). 명령은 레포마다 harness.json verify를 합친다."""
+    cmds: List[str] = []
+    for repo in conf.get("repos") or []:
+        try:
+            with open(os.path.join(repo, ".claude", "harness.json"), encoding="utf-8") as f:
+                text: Optional[str] = f.read()
+        except OSError:
+            text = None
+        for c in verify_cmds_of(text):
+            if c not in cmds:
+                cmds.append(c)
+    if not cmds:
+        cmds = verify_cmds_of(None)
+    try:
+        limit = int(os.environ.get("CLAUDE_VERIFY_MAX", 2))
+    except ValueError:
+        limit = 2
+    if limit < 1:
+        limit = 2
+    return verify_running(_ps_rows(), cmds), limit
+
+
 def _questions_path() -> str:
     return os.path.join(_state_dir(), "questions.jsonl")
 
