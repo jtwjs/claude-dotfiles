@@ -600,15 +600,16 @@ def render_board(model: dict, width: int) -> str:
         got = waits.setdefault(str(t.get("track") or ""), [])
         blocked = t.get("blocked")
         for r in blocked if isinstance(blocked, list) else []:
-            if str(r) not in got:
-                got.append(str(r))
+            r = _plain(r)  # 바깥 글: 제어 신호 · 줄바꿈을 지워 한 줄로
+            if r not in got:
+                got.append(r)
     for i, t in enumerate(tracks):
         track = str(t.get("track") or "")
-        name = _short_track(track, prefixes)
+        name = _plain(_short_track(track, prefixes))
         role = _ROLE_LABEL.get(t.get("role"))
         if role:
             name += " " + role
-        phase = str(t.get("phase") or "-")
+        phase = _plain(t.get("phase") or "-")
         if t.get("waiting"):
             parts = phase.split(" ", 2)
             phase = " ".join(parts[:2] + ["답 대기"]) if len(parts) >= 2 and "/" in parts[1] else "답 대기"
@@ -1919,7 +1920,8 @@ class BoardLoop:
                     self._seen_q.add(oq.get("id"))
                     if not self._first_q:
                         self._notify("결정 대기", f"{pname} {th.get('name')}: {oq.get('prompt')}", warnings)
-        self._first_q = False
+        if inbox["ok"] and conf is not None:  # Inbox와 지휘 설정이 처음 보인 바퀴는 채우기만
+            self._first_q = False
 
         records = list(tick.records)
         if tick.prompt_line:
@@ -2438,8 +2440,15 @@ def inbox_load(root: str, cache: dict) -> dict:
                     ptext = f.read()
             except OSError:
                 ptext = ""
-            got = inbox_project(ptext, *(_read_lines(os.path.join(d, f)) for f in _INBOX_FILES[1:]))
+            try:
+                got: Optional[tuple] = inbox_project(ptext, *(_read_lines(os.path.join(d, f))
+                                                              for f in _INBOX_FILES[1:]))
+            except Exception:  # noqa: BLE001 — 꼴이 틀린 레코드: 그 폴더만 건너뛴다(파일이 바뀌면 다시 읽는다)
+                got = None
             hit = cache[name] = (sig, got)
+        if hit[1] is None:
+            bad += 1
+            continue
         project, threads, n = hit[1]
         projects.append({"dir": name, "project": project, "threads": threads})
         bad += n
