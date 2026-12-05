@@ -11,3 +11,20 @@ delivery = "off"
 [ui.sound]
 # 끝남은 알리지 않는다
 enabled = false
+
+[theme]
+# herdr 화면색이 터미널(Ghostty) 색을 따른다
+name = "terminal"
+
+[ui]
+# 승인 대기와 끝남을 색만이 아니라 기호로 가른다
+status_indicators = "symbols"
+# 칸 테두리에 에이전트 이름(지휘 · 트랙 칸 이름)을 보인다
+show_agent_labels_on_pane_borders = true
+# 탭 줄 오른쪽: Finn 차례 수 · 깨움 수 · 시각. 값은 seat board가 쓰는 board.json을 seat.py bar가 읽어 낸다.
+# herdr는 command를 셸로 돌린다($HOME이 풀린다, herdr 0.9.5 시험 세션에서 확인)
+tab_bar_right = [{ type = "command", command = "python3 \"$HOME/.config/herdr/seat/seat.py\" bar", interval_seconds = 5, timeout_seconds = 2 }]
+
+[ui.sidebar.agents]
+# 사이드바 칸 줄: 상태 기호 · 이름 · 단계, 둘째 줄에 기다리는 대상. $step · $waiting은 seat board가 칸 메타데이터로 보고한다
+rows = [["state_icon", "agent", "$step"], ["$waiting"]]
