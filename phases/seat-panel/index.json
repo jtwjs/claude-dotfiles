@@ -42,15 +42,16 @@
     {
       "step": 6,
       "name": "board-left",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 34df56b"
+      "summary": "테스트 34df56b · 구현 5516eea · 테스트 고침 3b8e9a2(검증 쪽 빈칸: 왼쪽 「승인」 줄을 보던 herdr 테스트) · 왼쪽 상태판 Finn 차례 빼기 · ⏸ 줄"
     },
     {
       "step": 7,
       "name": "board-inbox-loop",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 425bdda"
     },
     {
       "step": 8,
