@@ -5,7 +5,7 @@
 - CLAUDE.md, docs/seat-panel-2026-12-06/{PRD,ARCHITECTURE,ADR}.md (ADR-003) — 설계서 「3. 전체 구조」 지휘 탭 배치
 - `herdr/seat/seat.py` — `UP_CONDUCTOR_RATIO` · `UP_BOARD_RATIO` · `cmd_up`
 - 옛 테스트: `test_up_track_herdr.py`(배치 단언) · `test_core_data.py`(비율 상수)
-- 새 테스트: `herdr/seat/test_layout_herdr.py`
+- 바뀐 테스트: `herdr/seat/test_up_track_herdr.py`(배치 테스트를 새 배치로) · `test_board_herdr.py` `board_pane` · `test_panel_app.py` `view_pane`(칸 높이로 가른다)
 
 ## 의도
 
@@ -20,7 +20,7 @@
 
 - `.claude/harness.json`의 `verify.lint` 통과
 - `verify."$step".test` 통과 — 검증 세션이 판정한다
-- 엣지 5축(`herdr/seat/test_layout_herdr.py`):
+- 엣지 5축(`herdr/seat/test_up_track_herdr.py`):
   - 빈 값·경계: 해당 없음: 비율은 상수
   - 비정상 입력: 해당 없음: 입력 없음
   - 실패 경로: 해당 없음: 실패 처리는 그대로

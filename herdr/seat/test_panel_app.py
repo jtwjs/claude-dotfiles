@@ -193,7 +193,7 @@ class Given_seat_up(BoardTest):
     def view_pane(self) -> str:
         cp = self.conductor_pane()
         layout = self.s.herdr("pane", "layout", "--pane", cp)["result"]["layout"]
-        return max((p for p in layout["panes"] if p["pane_id"] != cp), key=lambda p: p["rect"]["y"])["pane_id"]
+        return max((p for p in layout["panes"] if p["pane_id"] != cp), key=lambda p: p["rect"]["height"])["pane_id"]
 
     def test_seat_up이_오른쪽_칸을_띄운다(self):
         self.up()

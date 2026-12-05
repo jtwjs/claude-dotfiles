@@ -58,7 +58,8 @@ class Given_빈_세션에서_up(SessionTest):
         self.assertIsNotNone(conductor)
         self.assertIn(conductor["pane_id"], [p["pane_id"] for p in command_panes])
 
-    def test_seat_up은_지휘_탭에_칸_셋을_40_60_25_75로_만든다(self):
+    def test_seat_up은_왼쪽_지휘_위_상태판_아래_오른쪽_보는_칸으로_반반이다(self):
+        """seat-panel AC-34: 왼쪽 열(지휘 위 0.75 · 상태판 아래 0.25) | 오른쪽 보는 칸, 가로 0.5."""
         r = self.up()
         conductor = self.s.agent("conductor-seat")["pane_id"]
         layout = self.s.herdr("pane", "layout", "--pane", conductor)["result"]["layout"]
@@ -66,15 +67,19 @@ class Given_빈_세션에서_up(SessionTest):
         rects = {p["pane_id"]: p["rect"] for p in layout["panes"]}
         self.assertEqual(len(rects), 3, layout)
         left = rects.pop(conductor)
-        (top_id, top), (bottom_id, bottom) = sorted(rects.items(), key=lambda kv: kv[1]["y"])
-        self.assertEqual((left["x"], left["height"]), (area["x"], area["height"]), layout)
-        self.assertLessEqual(abs(left["width"] - area["width"] * 0.4), 1, layout)
-        self.assertEqual(top["x"], bottom["x"])
-        self.assertGreater(top["x"], left["x"])
-        right_h = top["height"] + bottom["height"]
-        self.assertLessEqual(abs(top["height"] - right_h * 0.25), 1, layout)
+        right = [(k, v) for k, v in rects.items() if v["x"] > left["x"]]
+        below = [(k, v) for k, v in rects.items() if v["x"] == left["x"]]
+        self.assertEqual((len(right), len(below)), (1, 1), layout)
+        (view_id, view), (board_id, board) = right[0], below[0]
+        self.assertEqual((left["x"], left["y"]), (area["x"], area["y"]), layout)
+        self.assertLessEqual(abs(left["width"] - area["width"] * 0.5), 1, layout)
+        self.assertEqual(board["width"], left["width"], layout)
+        self.assertGreater(board["y"], left["y"])
+        column = left["height"] + board["height"]
+        self.assertLessEqual(abs(left["height"] - column * 0.75), 1, layout)
+        self.assertEqual((view["y"], view["height"]), (area["y"], area["height"]), layout)
         self.assertEqual(r.stdout.strip().splitlines()[-1],
-                         f"seat 준비: 지휘 {conductor} · 상태판 {top_id} · 보는 칸 {bottom_id}")
+                         f"seat 준비: 지휘 {conductor} · 상태판 {board_id} · 보는 칸 {view_id}")
 
     def test_seat가_이미_있으면_칸을_더_만들지_않는다(self):
         self.up()

@@ -59,10 +59,10 @@ class BoardTest(unittest.TestCase):
         return self.s.agent("conductor-seat")["pane_id"]
 
     def board_pane(self) -> str:
-        """지휘 탭 오른쪽 위 칸(seat up이 상태판을 띄운 칸). 아래 보는 칸과 가른다."""
+        """seat up이 상태판을 띄운 칸: 지휘 칸이 아닌 두 칸 중 낮은 쪽(보는 칸은 늘 더 높다)."""
         cp = self.conductor_pane()
         layout = self.s.herdr("pane", "layout", "--pane", cp)["result"]["layout"]
-        return min((p for p in layout["panes"] if p["pane_id"] != cp), key=lambda p: p["rect"]["y"])["pane_id"]
+        return min((p for p in layout["panes"] if p["pane_id"] != cp), key=lambda p: p["rect"]["height"])["pane_id"]
 
     def board_text(self) -> str:
         return self.s.read_pane(self.board_pane())
