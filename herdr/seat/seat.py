@@ -15,6 +15,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -2052,6 +2053,7 @@ RSVG_WIDTH = 1600
 RSVG_MISSING = "SVG를 그리려면 rsvg-convert가 필요하다: brew install librsvg"
 MMDC_TIMEOUT_S = 60  # mmdc는 브라우저를 띄워 그려서 rsvg보다 오래 걸린다(추정)
 MMDC_WIDTH = 1600
+MMDC_TERM_WAIT_S = 3  # SIGTERM 뒤 puppeteer가 브라우저를 끌 때까지 기다리는 시간
 MMDC_MISSING = "mermaid 그림을 보려면 mmdc가 필요하다: brew install mermaid-cli"
 MMDC_BUSY = "mermaid 그림 만드는 중"
 MMDC_FAILED = "mermaid 그림 변환 실패"
@@ -2433,10 +2435,26 @@ class Viewer:
             fd, png = tempfile.mkstemp(dir=folder, prefix=".", suffix=".png")
             os.close(fd)
             tmps.append(png)
-            r = subprocess.run(["mmdc", "-i", mmd, "-o", png, "-w", str(MMDC_WIDTH)],
-                               stdin=subprocess.DEVNULL, capture_output=True, timeout=MMDC_TIMEOUT_S)
+            # mmdc는 브라우저(puppeteer)를 새 프로세스 묶음으로 띄워 묶음째 SIGKILL해도 브라우저엔 닿지 않는다.
+            # 시간 초과 · 끝내기면 SIGTERM으로 puppeteer가 브라우저를 끄게 하고, 그래도 남으면 SIGKILL한다
+            p = subprocess.Popen(["mmdc", "-i", mmd, "-o", png, "-w", str(MMDC_WIDTH)], stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            try:
+                code = p.wait(timeout=MMDC_TIMEOUT_S)
+            finally:
+                if p.poll() is None:
+                    try:
+                        os.killpg(p.pid, signal.SIGTERM)
+                        p.wait(timeout=MMDC_TERM_WAIT_S)
+                    except (OSError, subprocess.TimeoutExpired):
+                        pass
+                    try:
+                        os.killpg(p.pid, signal.SIGKILL)
+                    except OSError:
+                        pass
+                    p.wait()
             with open(png, "rb") as f:
-                ok = r.returncode == 0 and png_size(f.read(24)) is not None
+                ok = code == 0 and png_size(f.read(24)) is not None
             if ok:
                 os.replace(png, cache)
                 tmps.remove(png)

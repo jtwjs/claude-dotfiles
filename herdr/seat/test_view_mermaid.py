@@ -56,6 +56,56 @@ class 글_나누기_mermaid(unittest.TestCase):
         self.assertEqual([k for k, _ in got], ["text"], got)
 
 
+# puppeteer 흉내: 브라우저를 새 프로세스 묶음(setsid)으로 띄우고, SIGTERM을 받으면 브라우저를 끄고 끝난다
+FAKE_MMDC_HANG = """#!{python}
+import os, signal, subprocess, sys, time
+b = subprocess.Popen(["sleep", "30"], start_new_session=True)
+open(os.environ["FAKE_MMDC_CHILD"], "w").write(str(b.pid))
+def bye(*_):
+    b.kill()
+    b.wait()
+    sys.exit(0)
+signal.signal(signal.SIGTERM, bye)
+time.sleep(30)
+"""
+
+
+class 변환_시간_초과(unittest.TestCase):
+    def test_시간_초과면_mmdc가_따로_띄운_브라우저까지_끝나고_임시_파일이_없다(self):
+        import signal
+        import tempfile
+        import time
+        tmp = Path(tempfile.mkdtemp(prefix="seat-mmd-")).resolve()
+        self.addCleanup(__import__("shutil").rmtree, str(tmp), True)
+        (tmp / "bin").mkdir()
+        fake = tmp / "bin" / "mmdc"
+        fake.write_text(FAKE_MMDC_HANG.format(python=sys.executable), encoding="utf-8")
+        fake.chmod(0o755)
+        child_file = tmp / "child.pid"
+        env = {"PATH": f"{tmp / 'bin'}:/usr/bin:/bin", "FAKE_MMDC_CHILD": str(child_file)}
+        old_env, old_timeout = os.environ.copy(), seat.MMDC_TIMEOUT_S
+        os.environ.update(env)
+        seat.MMDC_TIMEOUT_S = 1
+        try:
+            cache = tmp / "img" / "mmd-x.png"
+            self.assertFalse(seat.Viewer._convert_mermaid("graph TD\n  A-->B", str(cache)))
+        finally:
+            os.environ.clear()
+            os.environ.update(old_env)
+            seat.MMDC_TIMEOUT_S = old_timeout
+        pid = int(child_file.read_text().strip())
+        for _ in range(20):  # 끝난 자식이 거둬지기까지 잠깐 기다린다
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.1)
+        else:
+            os.kill(pid, signal.SIGKILL)
+            self.fail("mmdc가 띄운 브라우저가 살아 있다")
+        self.assertEqual(list((tmp / "img").iterdir()), [], "임시 파일이 남으면 안 된다")
+
+
 class MermaidViewTest(ImageViewTest):
     def setUp(self):
         super().setUp()
