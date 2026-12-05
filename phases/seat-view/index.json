@@ -114,7 +114,8 @@
       "step": 14,
       "name": "viewer-images",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 2a8d366"
     }
   ],
   "reviews": [
