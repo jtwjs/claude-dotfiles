@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import glob
 import hashlib
 import json
@@ -14,6 +15,7 @@ import os
 import re
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -1923,6 +1925,69 @@ def clip_ansi(line: str, width: int) -> str:
 GLOW_TIMEOUT_S = 10
 GLOW_MISSING = "서식을 보려면 glow가 필요하다: brew install glow"
 
+# ---- 보는 칸 그림: worktree 안 PNG · SVG를 Kitty 그래픽으로 ----
+
+RSVG_TIMEOUT_S = 10
+RSVG_WIDTH = 1600
+RSVG_MISSING = "SVG를 그리려면 rsvg-convert가 필요하다: brew install librsvg"
+KITTY_CHUNK = 4096
+KITTY_DELETE = b"\x1b_Ga=d\x1b\\"
+_PNG_SIG = b"\x89PNG\r\n\x1a\n"
+
+
+def image_path(doc_path: str, link: str, root: str) -> Tuple[Optional[str], str]:
+    """그림 링크 → (풀린 실제 경로 또는 None, ok · outside · missing). 파일을 열지 않는다(realpath · stat만)."""
+    if "://" in link or os.path.isabs(link):
+        return None, "outside"
+    real = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(doc_path)), link))
+    top = os.path.realpath(root)
+    if real != top and not real.startswith(top.rstrip(os.sep) + os.sep):
+        return None, "outside"
+    if not os.path.isfile(real):
+        return None, "missing"
+    return real, "ok"
+
+
+def png_size(data: bytes) -> Optional[Tuple[int, int]]:
+    """PNG 머리(IHDR)의 (가로, 세로). PNG가 아니면 None."""
+    if len(data) < 24 or not data.startswith(_PNG_SIG) or data[12:16] != b"IHDR":
+        return None
+    w, h = struct.unpack(">II", data[16:24])
+    return (w, h) if w > 0 and h > 0 else None
+
+
+def fit_cells(img_w: int, img_h: int, cols: int, rows: int, cell_w: int, cell_h: int) -> Tuple[int, int]:
+    """비율을 지켜 cols × rows 칸 안에 맞는 (c, r). 둘 다 1 이상."""
+    cols, rows = max(1, cols), max(1, rows)
+    scale = min(cols * cell_w / img_w, rows * cell_h / img_h)
+    c = min(cols, max(1, int(round(img_w * scale / cell_w))))
+    r = min(rows, max(1, int(round(img_h * scale / cell_h))))
+    return c, r
+
+
+def kitty_chunks(png: bytes, c: int, r: int) -> List[bytes]:
+    """PNG를 Kitty 그래픽 신호 덩어리로. 덩어리마다 base64 4096바이트 이하, 마지막만 m=0."""
+    data = base64.b64encode(png)
+    pieces = [data[i:i + KITTY_CHUNK] for i in range(0, len(data), KITTY_CHUNK)] or [b""]
+    out = []
+    for i, piece in enumerate(pieces):
+        more = b"1" if i < len(pieces) - 1 else b"0"
+        head = b"a=T,f=100,c=%d,r=%d,q=2,m=%s" % (c, r, more) if i == 0 else b"m=" + more
+        out.append(b"\x1b_G" + head + b";" + piece + b"\x1b\\")
+    return out
+
+
+def _git_root(path: str) -> str:
+    """path가 든 worktree 루트(.git이 있는 가장 가까운 위 폴더). 없으면 path의 폴더."""
+    start = d = os.path.dirname(os.path.realpath(path))
+    while True:
+        if os.path.exists(os.path.join(d, ".git")):
+            return d
+        up = os.path.dirname(d)
+        if up == d:
+            return start
+        d = up
+
 VIEW_POLL_S = 0.5  # 키가 없어도 이 간격으로 파일 수정 시각을 본다
 VIEW_ESC_WAIT_S = 0.05  # Esc 뒤 이만큼 글자가 없으면 Esc 하나(화살표 신호와 가른다)
 _VIEW_KEYS = {b"\x1b[A": "up", b"\x1b[B": "down", b"\x1b[C": "right", b"\x1b[D": "left",
@@ -2008,6 +2073,10 @@ class Viewer:
         self._doc_cache: Dict[str, Tuple[float, List[str]]] = {}
         self._glow_cache: Dict[Tuple[str, int], List[str]] = {}  # (덩어리 sha256, 너비) → 줄(메모리에만)
         self._image_rows: List[int] = []  # 지금 설계서 몸통에서 그림 줄 자리
+        self._image_links: List[str] = []  # 같은 순서의 그림 링크
+        self.showing: Optional[bytes] = None  # 지금 보이는 그림 PNG
+        self.drawn_at: Optional[Tuple[int, int]] = None  # 그림을 그린 칸 크기(바뀌면 다시 그린다)
+        self.dismissed = False  # 그림을 막 닫았다(지우는 신호 · 글 화면 다시 그리기)
         self.page = 10
 
     # ── 읽기 ──
@@ -2097,6 +2166,9 @@ class Viewer:
         self.message = ""
         if k == "quit":
             return True
+        if self.showing is not None:  # 그림을 보는 중이면 어떤 키든 닫기만 한다
+            self.showing, self.drawn_at, self.dismissed = None, None, True
+            return False
         if k == "tab":
             self.tab = "doc" if self.tab == "finn" else "finn"
             self.doc_override = None
@@ -2142,11 +2214,70 @@ class Viewer:
             self.scroll = max(0, self.scroll - self.page)
         elif k in ("pgdn", "space"):
             self.scroll += self.page
+        elif k == "enter" and self._image_rows:
+            i = min(range(len(self._image_rows)), key=lambda j: abs(self._image_rows[j] - self.scroll))
+            self.open_image(self._image_links[i])
         elif k == "next":
             self.scroll = next((r for r in self._image_rows if r > self.scroll), self.scroll)
         elif k == "prev":
             self.scroll = next((r for r in reversed(self._image_rows) if r < self.scroll), self.scroll)
         return False
+
+    # ── 그림 ──
+    def open_image(self, link: str) -> None:
+        """그림 줄 링크를 PNG로 풀어 self.showing에 둔다. 안 되면 안내 한 줄(self.message)."""
+        cur = self.current_doc()
+        if cur is None:
+            return
+        path, why = image_path(cur[1], link, _git_root(cur[1]))
+        if why == "outside":
+            self.message = "worktree 밖 그림"
+            return
+        if path is None:
+            self.message = f"그림 파일 없음: {link}"
+            return
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+        except OSError:
+            self.message = f"그림 파일 없음: {link}"
+            return
+        if path.lower().endswith(".svg"):
+            data = self._svg_png(path, data, link)
+            if data is None:
+                return
+        if png_size(data) is None:
+            self.message = f"그림 변환 실패: {link}"
+            return
+        self.showing, self.drawn_at = data, None
+
+    def _svg_png(self, path: str, svg: bytes, link: str) -> Optional[bytes]:
+        """SVG → PNG(상태 폴더 img/<sha256>.png에 캐시). 실패면 안내 한 줄과 None."""
+        cache = os.path.join(self.state, "img", hashlib.sha256(svg).hexdigest() + ".png")
+        if not os.path.isfile(cache):
+            if shutil.which("rsvg-convert") is None:
+                self.message = RSVG_MISSING
+                return None
+            try:
+                os.makedirs(os.path.dirname(cache), exist_ok=True)
+                r = subprocess.run(["rsvg-convert", "-w", str(RSVG_WIDTH), "-o", cache, path],
+                                   capture_output=True, timeout=RSVG_TIMEOUT_S)
+                ok = r.returncode == 0 and os.path.isfile(cache)
+            except (OSError, subprocess.TimeoutExpired):
+                ok = False
+            if not ok:
+                try:
+                    os.unlink(cache)  # 반쯤 쓴 캐시를 다음에 그림으로 보지 않게
+                except OSError:
+                    pass
+                self.message = f"그림 변환 실패: {link}"
+                return None
+        try:
+            with open(cache, "rb") as f:
+                return f.read()
+        except OSError:
+            self.message = f"그림 변환 실패: {link}"
+            return None
 
     # ── 설계서 글 서식 ──
     def _glow(self, chunk: str, width: int) -> List[str]:
@@ -2171,6 +2302,7 @@ class Viewer:
         has_glow = shutil.which("glow") is not None
         body: List[str] = [] if has_glow else [GLOW_MISSING]
         self._image_rows = []
+        self._image_links = []
         n = 0
         for kind, value in split_doc("\n".join(raw)):
             if kind == "image":
@@ -2178,6 +2310,7 @@ class Viewer:
                 m = _IMAGE_LINE_RE.fullmatch(value)
                 alt = (m.group(1) if m else "") or os.path.basename(m.group(2) if m else value)
                 self._image_rows.append(len(body))
+                self._image_links.append(m.group(2) if m else value)
                 body.append(f"그림 {n} · {alt} · Enter로 보기")
             elif has_glow:
                 body += self._glow(value, width)
@@ -2284,6 +2417,29 @@ class Viewer:
         return lines + [""] * (rows - len(lines))
 
 
+def _cell_px(fd: int) -> Tuple[int, int]:
+    """글자 칸 하나의 픽셀 (가로, 세로). 터미널이 0을 주면 1 : 2로 본다."""
+    import fcntl
+    import termios
+    try:
+        rows, cols, xpx, ypx = struct.unpack("HHHH", fcntl.ioctl(fd, termios.TIOCGWINSZ, b"\0" * 8))
+    except OSError:
+        return 10, 20
+    if rows and cols and xpx and ypx:
+        return max(1, xpx // cols), max(1, ypx // rows)
+    return 10, 20
+
+
+def _view_image(fd: int, viewer: "Viewer", width: int, rows: int, redraw: bool) -> None:
+    """그림을 화면을 지우고 그린다. 크기가 바뀌어 다시 그리면 앞 그림을 먼저 지운다."""
+    w, h = png_size(viewer.showing or b"") or (1, 1)
+    cw, ch = _cell_px(fd)
+    c, r = fit_cells(w, h, width, max(1, rows - 1), cw, ch)  # 맨 아래 한 줄은 남겨 화면이 밀리지 않게
+    out = (KITTY_DELETE if redraw else b"") + b"\x1b[2J\x1b[H" + b"".join(kitty_chunks(viewer.showing or b"", c, r))
+    os.write(fd, out)
+    viewer.drawn_at = (width, rows)
+
+
 def _view_draw(fd: int, lines: List[str]) -> None:
     out = "".join(f"\x1b[{i + 1};1H\x1b[2K{line}\x1b[0m" for i, line in enumerate(lines))
     os.write(fd, out.encode("utf-8", "replace"))
@@ -2319,14 +2475,24 @@ def cmd_view(a) -> int:
             changed = viewer.reload()
             size = shutil.get_terminal_size((80, 24))
             width, rows = max(10, size.columns), max(3, size.lines)
+            was_resized = resized[0]
             if resized[0]:
                 resized[0] = False
                 last = None
-                os.write(fout, b"\x1b[2J")
-            frame = viewer.frame(width, rows, time.time())
-            if changed or frame != last:
-                _view_draw(fout, frame)
-                last = frame
+                if viewer.showing is None:
+                    os.write(fout, b"\x1b[2J")
+            if viewer.dismissed:
+                viewer.dismissed = False
+                last = None
+                os.write(fout, KITTY_DELETE + b"\x1b[2J")
+            if viewer.showing is not None:
+                if viewer.drawn_at != (width, rows) or was_resized:
+                    _view_image(fout, viewer, width, rows, redraw=viewer.drawn_at is not None)
+            else:
+                frame = viewer.frame(width, rows, time.time())
+                if changed or frame != last:
+                    _view_draw(fout, frame)
+                    last = frame
             try:
                 ready, _, _ = select.select([fin], [], [], VIEW_POLL_S)
             except InterruptedError:
@@ -2353,7 +2519,7 @@ def cmd_view(a) -> int:
     finally:
         # q · 예외 · Ctrl-C · SIGTERM 모두 터미널을 되돌린다
         try:
-            os.write(fout, b"\x1b[0m\x1b[?25h\x1b[?1049l")
+            os.write(fout, (KITTY_DELETE if viewer.showing is not None else b"") + b"\x1b[0m\x1b[?25h\x1b[?1049l")
         except OSError:
             pass
         if old is not None:
