@@ -1941,11 +1941,13 @@ _ANSI_TOKEN_RE = re.compile(r"\x1b\[[0-9;:?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x
 
 
 def split_doc(text: str) -> List[Tuple[str, str]]:
-    """설계서 글 → (text, 글 덩어리) · (image, 그림 줄). 그림 줄은 코드 울타리 밖에서 줄 전체가 이미지 하나인 줄.
+    """설계서 글 → (text, 글 덩어리) · (image, 그림 줄) · (mermaid, 울타리까지 든 블록 원문).
+    그림 줄은 코드 울타리 밖에서 줄 전체가 이미지 하나인 줄. mermaid 블록은 여는 줄 정보 글이 mermaid인 닫힌 울타리.
     빈칸 · 빈 줄만 있는 글 덩어리는 넣지 않는다."""
     out: List[Tuple[str, str]] = []
     buf: List[str] = []
     fence: Optional[str] = None
+    mmd: Optional[int] = None  # 지금 mermaid 블록이 buf에서 시작한 자리
 
     def flush():
         if buf and "\n".join(buf).strip():
@@ -1956,8 +1958,17 @@ def split_doc(text: str) -> List[Tuple[str, str]]:
         m = _FENCE_RE.match(line)
         if fence is None and m:
             fence = m.group(1)[0] * 3
+            if line[m.end():].strip() == "mermaid":
+                mmd = len(buf)
         elif fence is not None and m and m.group(1).startswith(fence):
             fence = None
+            if mmd is not None:
+                block = buf[mmd:] + [line]
+                del buf[mmd:]
+                mmd = None
+                flush()
+                out.append(("mermaid", "\n".join(block)))
+                continue
         elif fence is None and _IMAGE_LINE_RE.fullmatch(line.strip()):
             flush()
             out.append(("image", line.strip()))
@@ -1965,6 +1976,11 @@ def split_doc(text: str) -> List[Tuple[str, str]]:
         buf.append(line)
     flush()
     return out
+
+
+def _mermaid_source(block: str) -> str:
+    """split_doc의 mermaid 블록(여는 · 닫는 울타리 포함) → 안쪽 원문."""
+    return "\n".join(block.splitlines()[1:-1])
 
 
 def clip_ansi(line: str, width: int) -> str:
@@ -2034,6 +2050,11 @@ GLOW_MISSING = "서식을 보려면 glow가 필요하다: brew install glow"
 RSVG_TIMEOUT_S = 10
 RSVG_WIDTH = 1600
 RSVG_MISSING = "SVG를 그리려면 rsvg-convert가 필요하다: brew install librsvg"
+MMDC_TIMEOUT_S = 60  # mmdc는 브라우저를 띄워 그려서 rsvg보다 오래 걸린다(추정)
+MMDC_WIDTH = 1600
+MMDC_MISSING = "mermaid 그림을 보려면 mmdc가 필요하다: brew install mermaid-cli"
+MMDC_BUSY = "mermaid 그림 만드는 중"
+MMDC_FAILED = "mermaid 그림 변환 실패"
 KITTY_CHUNK = 4096
 KITTY_DELETE = b"\x1b_Ga=d\x1b\\"
 _PNG_SIG = b"\x89PNG\r\n\x1a\n"
@@ -2177,7 +2198,10 @@ class Viewer:
         self._doc_cache: Dict[str, Tuple[float, List[str]]] = {}
         self._glow_cache: Dict[Tuple[str, int], List[str]] = {}  # (덩어리 sha256, 너비) → 줄(메모리에만)
         self._image_rows: List[int] = []  # 지금 설계서 몸통에서 그림 줄 자리
-        self._image_links: List[str] = []  # 같은 순서의 그림 링크
+        self._image_links: List[str] = []  # 같은 순서의 그림 링크(mermaid 블록이면 그 원문 블록)
+        self._image_mmd: List[bool] = []  # 같은 순서로, mermaid 블록인가
+        self._mmd_failed: set = set()  # 변환이 실패한 mermaid 원문 sha256(이 보는 칸이 도는 동안 코드 그대로)
+        self.pending_mmd: Optional[str] = None  # 안내 줄을 그린 뒤 변환할 mermaid 원문
         self.showing: Optional[bytes] = None  # 지금 보이는 그림 PNG
         self.drawn_at: Optional[Tuple[int, int]] = None  # 그림을 그린 칸 크기(바뀌면 다시 그린다)
         self.dismissed = False  # 그림을 막 닫았다(지우는 신호 · 글 화면 다시 그리기)
@@ -2320,7 +2344,10 @@ class Viewer:
             self.scroll += self.page
         elif k == "enter" and self._image_rows:
             i = min(range(len(self._image_rows)), key=lambda j: abs(self._image_rows[j] - self.scroll))
-            self.open_image(self._image_links[i])
+            if self._image_mmd[i]:
+                self.open_mermaid(_mermaid_source(self._image_links[i]))
+            else:
+                self.open_image(self._image_links[i])
         elif k == "next":
             self.scroll = next((r for r in self._image_rows if r > self.scroll), self.scroll)
         elif k == "prev":
@@ -2354,6 +2381,74 @@ class Viewer:
             self.message = f"그림 변환 실패: {link}"
             return
         self.showing, self.drawn_at = data, None
+
+    def _mmd_cache(self, src: str) -> str:
+        return os.path.join(self.state, "img", "mmd-" + hashlib.sha256(src.encode("utf-8")).hexdigest() + ".png")
+
+    def open_mermaid(self, src: str) -> None:
+        """캐시가 있으면 바로 보이고, 없으면 안내 줄을 먼저 그리게 하고 변환을 미룬다(run_pending)."""
+        if os.path.isfile(self._mmd_cache(src)):
+            self._show_mermaid(src)
+            return
+        self.message = MMDC_BUSY
+        self.pending_mmd = src
+
+    def run_pending(self) -> None:
+        """미룬 mermaid 변환을 한다. 화면 그리기 뒤에 부른다(안내 줄이 먼저 보인다)."""
+        src, self.pending_mmd = self.pending_mmd, None
+        if src is None:
+            return
+        cache = self._mmd_cache(src)
+        if not os.path.isfile(cache) and not self._convert_mermaid(src, cache):
+            self._mmd_failed.add(hashlib.sha256(src.encode("utf-8")).hexdigest())
+            self.message = MMDC_FAILED
+            return
+        self.message = ""
+        self._show_mermaid(src)
+
+    def _show_mermaid(self, src: str) -> None:
+        try:
+            with open(self._mmd_cache(src), "rb") as f:
+                data = f.read()
+        except OSError:
+            data = b""
+        if png_size(data) is None:
+            self._mmd_failed.add(hashlib.sha256(src.encode("utf-8")).hexdigest())
+            self.message = MMDC_FAILED
+            return
+        self.showing, self.drawn_at = data, None
+
+    @staticmethod
+    def _convert_mermaid(src: str, cache: str) -> bool:
+        """원문을 같은 폴더 임시 .mmd 파일로 넘겨 mmdc로 임시 PNG를 만들고, 끝까지 된 PNG만 캐시 이름으로 옮긴다.
+        원문은 셸 · 인자에 넣지 않는다. 실패 · 시간 초과면 임시 파일을 지운다."""
+        tmps: List[str] = []
+        try:
+            folder = os.path.dirname(cache)
+            os.makedirs(folder, exist_ok=True)
+            fd, mmd = tempfile.mkstemp(dir=folder, prefix=".", suffix=".mmd")
+            tmps.append(mmd)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(src + "\n")
+            fd, png = tempfile.mkstemp(dir=folder, prefix=".", suffix=".png")
+            os.close(fd)
+            tmps.append(png)
+            r = subprocess.run(["mmdc", "-i", mmd, "-o", png, "-w", str(MMDC_WIDTH)],
+                               stdin=subprocess.DEVNULL, capture_output=True, timeout=MMDC_TIMEOUT_S)
+            with open(png, "rb") as f:
+                ok = r.returncode == 0 and png_size(f.read(24)) is not None
+            if ok:
+                os.replace(png, cache)
+                tmps.remove(png)
+            return ok
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        finally:
+            for t in tmps:
+                try:
+                    os.unlink(t)
+                except OSError:
+                    pass
 
     @staticmethod
     def _convert_svg(path: str, cache: str) -> bool:
@@ -2417,19 +2512,41 @@ class Viewer:
         return lines
 
     def render_doc(self, raw: List[str], width: int) -> List[str]:
-        """설계서 원문 줄 → 화면 몸통 줄. glow가 없으면 원문과 설치 안내 한 줄."""
+        """설계서 원문 줄 → 화면 몸통 줄. glow가 없으면 원문과 설치 안내 한 줄.
+        mermaid 블록은 mmdc가 있으면 그림 줄, 없거나 변환이 실패했으면 앞뒤 글과 한 덩어리로 코드 그대로."""
         has_glow = shutil.which("glow") is not None
         body: List[str] = [] if has_glow else [GLOW_MISSING]
+        parts = split_doc("\n".join(raw))
+        has_mmd = any(k == "mermaid" for k, _ in parts)
+        has_mmdc = has_mmd and shutil.which("mmdc") is not None
+        if has_mmd and not has_mmdc:
+            body.append(MMDC_MISSING)
+        merged: List[Tuple[str, str]] = []
+        for kind, value in parts:
+            if kind == "mermaid" and not (
+                    has_mmdc and hashlib.sha256(_mermaid_source(value).encode("utf-8")).hexdigest()
+                    not in self._mmd_failed):
+                kind = "text"
+            if kind == "text" and merged and merged[-1][0] == "text":
+                merged[-1] = ("text", merged[-1][1] + "\n" + value)
+            else:
+                merged.append((kind, value))
         self._image_rows = []
         self._image_links = []
+        self._image_mmd = []
         n = 0
-        for kind, value in split_doc("\n".join(raw)):
-            if kind == "image":
+        for kind, value in merged:
+            if kind in ("image", "mermaid"):
                 n += 1
-                m = _IMAGE_LINE_RE.fullmatch(value)
-                alt = (m.group(1) if m else "") or os.path.basename(m.group(2) if m else value)
+                if kind == "mermaid":
+                    link, alt = value, "mermaid"
+                else:
+                    m = _IMAGE_LINE_RE.fullmatch(value)
+                    link = m.group(2) if m else value
+                    alt = (m.group(1) if m else "") or os.path.basename(link)
                 self._image_rows.append(len(body))
-                self._image_links.append(m.group(2) if m else value)
+                self._image_links.append(link)
+                self._image_mmd.append(kind == "mermaid")
                 body.append(f"그림 {n} · {alt} · Enter로 보기")
             elif has_glow:
                 body += self._glow(value, width)
@@ -2624,6 +2741,9 @@ def cmd_view(a) -> int:
                 if changed or frame != last:
                     _view_draw(fout, frame)
                     last = frame
+            if viewer.pending_mmd is not None:  # 안내 줄을 그린 뒤 변환(몇 초 걸릴 수 있다)
+                viewer.run_pending()
+                continue
             try:
                 ready, _, _ = select.select([fin], [], [], VIEW_POLL_S)
             except InterruptedError:
