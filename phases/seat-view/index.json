@@ -63,9 +63,9 @@
     {
       "step": 9,
       "name": "herdr-skill-sync",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 1e27178"
+      "summary": "테스트 1e27178 · 구현 53de936 — sync.sh 받기 단계가 설치된 herdr의 herdr --skill로 스킬을 만들고, export는 herdr 스킬을 건너뜀, 판정 둘 통과(전체 212개). 설치된 herdr 0.9.5 출력 첫 줄이 「---」라 실제로 쓰는 쪽 분기(구현 세션 확인, 파일은 안 씀). 레포 · 이 맥 어디에도 herdr 스킬 사본이 없어 머지 뒤 sync.sh가 처음 만든다. 구현 선택: if out=$(herdr --skill) && 첫 세 글자가 --- 꼴(set -e에서 죽지 않게), 종료 코드가 0이 아니면 출력이 맞아도 그대로 둠, 쓸 때 끝 줄바꿈 하나"
     },
     {
       "step": 10,
