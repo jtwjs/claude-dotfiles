@@ -1397,8 +1397,8 @@ CONDUCTOR = "conductor-seat"
 
 
 # 지휘 탭 칸 비율(PRD 「결정」 seat-layout). `pane split --ratio r`이면 원래 칸이 r을 갖는다
-UP_CONDUCTOR_RATIO = 0.4  # 지휘 40 : 오른쪽 60
-UP_BOARD_RATIO = 0.25  # 오른쪽 위 상태판 25 : 아래 보는 칸 75
+UP_VIEW_SPLIT = 0.5  # 왼쪽(지휘 · 상태판) 50 : 오른쪽 보는 칸 50
+UP_CONDUCTOR_RATIO = 0.75  # 왼쪽 열에서 위 지휘 75 : 아래 상태판 25
 
 
 def cmd_up(h: Herdr, a) -> int:
@@ -1411,10 +1411,11 @@ def cmd_up(h: Herdr, a) -> int:
     root_pane = created["root_pane"]["pane_id"]
     h("tab", "rename", created["tab"]["tab_id"], TAB_COMMAND)
     h("tab", "create", "--workspace", ws, "--label", TAB_BACK, "--cwd", cwd, "--no-focus")
-    board_pane = h("pane", "split", root_pane, "--direction", "right", "--ratio", f"{UP_CONDUCTOR_RATIO:g}",
-                   "--cwd", cwd, "--no-focus")["pane"]["pane_id"]
-    view_pane = h("pane", "split", board_pane, "--direction", "down", "--ratio", f"{UP_BOARD_RATIO:g}",
+    # 오른쪽 보는 칸을 먼저 떼어야 그 칸이 영역 높이 전체를 갖는다. 다음에 왼쪽 열 아래를 상태판으로
+    view_pane = h("pane", "split", root_pane, "--direction", "right", "--ratio", f"{UP_VIEW_SPLIT:g}",
                   "--cwd", cwd, "--no-focus")["pane"]["pane_id"]
+    board_pane = h("pane", "split", root_pane, "--direction", "down", "--ratio", f"{UP_CONDUCTOR_RATIO:g}",
+                   "--cwd", cwd, "--no-focus")["pane"]["pane_id"]
     board_cmd = " ".join(shlex.quote(x) for x in [
         sys.executable, os.path.abspath(__file__), "board", "--conductor", a.conductor,
         "--timeout-min", f"{a.timeout_min:g}", "--interval", f"{a.interval:g}",
