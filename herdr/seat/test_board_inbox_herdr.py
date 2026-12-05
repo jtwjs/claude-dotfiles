@@ -216,6 +216,27 @@ class Given_그_밖(InboxBoardTest):
         self.assertFalse(any(f.get("kind") == "pr" for f in m["finn"]), "gh 열린 PR 항목은 없다")
 
 
+class Given_gh_추가_칸(InboxBoardTest):
+    def test_board_json에_최근_일과_볼트_릴리스_칸이_있다(self):
+        """seat-panel step 8: 최근 일(시작 · 머지) · 오늘 머지 수 · 볼트 · 하네스 · dotfiles 칸."""
+        now = time.time()
+        self.gh.answer_merged_list("work", [{"number": 9, "title": "패널 칸", "mergedAt": iso(now - 60)[:-5] + "Z"},
+                                            {"number": 8, "title": "옛 PR", "mergedAt": "2020-01-01T00:00:00Z"}])
+        (self.s.tmp / "installed_plugins.json").write_text(
+            json.dumps({"plugins": {"claude-harness@jtwjs-plugins": [{"version": "0.57.0"}]}}), encoding="utf-8")
+        self.up(*LONG, *FAST, "--gh-interval", "300")
+        self.track()
+        m = self.wait_model(lambda m: any("머지 work#9" in r.get("text", "") for r in m.get("recent") or [])
+                            and any("시작 alpha 검증" == r.get("text") for r in m.get("recent") or []))
+        self.assertIsNotNone(m, self.model())
+        texts = [r["text"] for r in m["recent"]]
+        self.assertFalse(any("conductor" in t for t in texts), "지휘 칸 시작은 최근 일에 없다")
+        self.assertIn("머지 work#9 패널 칸", texts)
+        self.assertEqual(m["done_today"]["merges"], 1, "오늘 머지만 센다")
+        self.assertEqual(m["vault"], {"ahead": None}, "지휘 설정에 볼트가 없다")
+        self.assertEqual(m["harness"], {"unreleased": None, "installed": "0.57.0"})
+        self.assertEqual(m["dotfiles"], {"behind": None})
+
 if __name__ == "__main__":
     import unittest
     unittest.main()

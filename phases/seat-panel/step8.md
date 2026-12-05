@@ -14,16 +14,17 @@
 ## 작업
 
 1. 코어 `count_newer(shas: List[str], sha: Optional[str]) -> Optional[int]`: 최신부터 늘어선 sha 목록에서 sha(앞부분 일치 아님, 같음)의 자리. 없거나 sha가 None이면 None
-2. 코어 `recent_lines(wakes, ledger, merged, prefixes, n=6) -> List[dict]` — `{"at": epoch, "text": str}`를 시각 순(오래된 것 → 새것) 마지막 n개
+2. 코어 `recent_lines(wakes, ledger, merged, prefixes, n=6) -> List[dict]` — 인자는 읽은 dict 목록(`_json_lines` 결과). `{"at": epoch, "text": str}`를 시각 순(오래된 것 → 새것, 같은 시각은 들어온 순) 마지막 n개. 시각(`at` · `started_at` · `closed_at` · `merged_at`)이 없거나 못 읽는 줄, entries가 목록이 아닌 줄은 건너뛴다
    - wakes(`wake.jsonl` 줄): `kind == "delivered"`만. `wake` 키가 없으면 entries마다 `깨움 <짧은 트랙> <역할> <state> <minutes>분`(칸 이름 `<트랙>-verify|impl`에서 역할을 뗀다, 역할 글은 검증 · 구현), `wake == "cleanup"`이면 `정리 깨움 <repo> <path 폴더 이름>`
    - ledger(`tracks.jsonl` 줄): `start`(role verify · impl만) → `시작 <짧은 트랙> <역할>` at=`started_at`, `close` → `닫힘 <짧은 이름> <역할> <fmt_elapsed(elapsed_s)>` at=`closed_at`(이름에서 트랙 · 역할을 가른다)
    - merged: `[{"repo", "number", "title", "merged_at": epoch}]` → `머지 <repo>#<number> <title>`
-3. `gh_scan(conf, prev, now)`: 레포마다 `gh pr list --state open …`을 빼고 `gh pr list --state merged --limit 10 --json number,title,mergedAt`를 부른다. 돌려줌에 더한다:
+3. `gh_scan(conf, prev, now)`: 레포마다 `gh pr list --state open …`을 빼고(돌려줌의 `prs` 칸도 뺀다) `gh pr list --state merged --limit 10 --json number,title,mergedAt`를 부른다. 돌려줌 = `ok` · `last_ok` · `candidates` · 아래 넷:
    - `"merged"`: 위 꼴(모든 레포, `merged_at` 큰 순)
    - `"harness"`: 폴더 이름이 `claude-harness`인 레포에서(cwd) `gh api 'repos/{owner}/{repo}/commits?path=plugins/claude-harness/.claude-plugin/plugin.json&per_page=1'`의 첫 sha와 `gh api 'repos/{owner}/{repo}/commits?per_page=100'`의 sha 목록으로 `{"unreleased": count_newer(...)}`. 레포가 없거나 실패면 None 값
    - `"dotfiles"`: 폴더 이름이 `claude-dotfiles`인 레포에서 `gh api 'repos/{owner}/{repo}/commits?per_page=100'`와 `git -C <레포> rev-parse HEAD`로 `{"behind": count_newer(...)}`
    - `"vault"`: `conf["vault"]`가 있으면 `git -C <vault> rev-list --count @{u}..HEAD` 정수, 실패면 None → `{"ahead": …}`
-   - gh 실패 처리(`ok` 거짓 · 지난 값 유지)는 지금과 같다. 지난 값에 새 칸도 넣는다
+   - gh 실패 처리(`ok` 거짓 · 지난 값 유지)는 지금과 같다. 지난 값이 없으면 merged `[]`, 나머지는 None 값(`{"unreleased": None}` 꼴)
+   - `_once`의 board.json `finn`에서 gh 열린 PR 항목을 넣던 코드를 지운다
 4. 셸 `harness_installed() -> Optional[str]`: 환경 변수 `SEAT_PLUGINS_JSON` 또는 `~/.claude/plugins/installed_plugins.json`의 `plugins["claude-harness@jtwjs-plugins"][0]["version"]`. 못 읽으면 None
 5. `_once`의 board.json: `recent` = `recent_lines(wake.jsonl 줄, 장부 줄, gh merged, prefixes)`, `done_today.merges` = merged 중 오늘(로컬 자정 뒤) 수, `vault` · `harness`(`{"unreleased", "installed": harness_installed()}`) · `dotfiles`는 gh 결과(아직 없으면 값 None)
 - 🔴 사용자 레포에 `git fetch` 등 쓰는 명령을 부르지 않는다. gh는 셸 없이 인자 목록으로 부른다
@@ -38,6 +39,7 @@
   - 실패 경로: `test_gh가_실패하면_지난_값을_두고_ok_거짓이다`
   - 상태 전이: `test_머지_목록_하네스_릴리스_dotfiles_볼트를_읽는다` · `test_최근_일은_깨움_시작_닫힘_머지를_시각_순_마지막_6개로_낸다`
   - 동시성: 해당 없음: gh 조회는 지금처럼 뒤 스레드 하나
+  - 그 밖: `test_설치본은_플러그인_목록의_첫_항목_버전이다` · `test_board_inbox_herdr.py`의 `test_board_json에_최근_일과_볼트_릴리스_칸이_있다`(board.json 칸)
 
 ## 검증 절차
 
