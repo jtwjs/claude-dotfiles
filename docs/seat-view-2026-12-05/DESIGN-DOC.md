@@ -67,7 +67,7 @@ herdr 0.9.5에서 확인한 사실 (이 세션이 이름 붙인 시험 세션과
 
 - `pane split --ratio r`이면 원래 칸이 r을, 새 칸이 나머지를 갖는다. 120칸 화면에서 `--ratio 0.6`이면 원래 칸 72칸 · 새 칸 48칸이었다(`pane layout`)
 - `pane report-metadata <칸> --source <ID> --token 이름=값 --ttl-ms <ms>`는 성공하면 빈 출력 · 종료 0이다. `pane get`의 `tokens`에 값이 들어간다. 한글 값도 들어간다
-- `[ui.sidebar.agents] rows`는 `$이름` 자리로 칸 메타데이터 값을 보인다(`herdr --default-config` 주석). `herdr config check`는 `rows = [["state_icon","agent","$step"],["$waiting"]]`를 통과시켰다. 실제로 그려진 모습은 못 봤다(헤드리스)
+- `[ui.sidebar.agents] rows`는 `$이름` 자리로 칸 메타데이터 값을 보인다(`herdr --default-config` 주석). `herdr config check`는 `rows = [["state_icon","agent","$step"],["$waiting"]]`를 통과시켰다. 실제로 그려진 모습은 못 봤다(헤드리스). 사람 확인(2026-12-05)에서 첫 줄에 이름과 `$step`을 같이 두면 기본 폭 26칸에서 단계가 「11...」로 잘렸다. 그래서 단계를 둘째 줄로 내렸다: `rows = [["state_icon","agent"],["$step"],["$waiting"]]`(지휘가 이 맥에서 config check · reload-config 통과, step 16)
 - `[ui] tab_bar_right`의 command 항목은 `command` · `interval_seconds` · `timeout_seconds`만 받는다. 다른 키는 설정 검사가 거부한다
 - `status_indicators`는 `dots` · `symbols` 둘이다. 틀린 값은 설정 검사가 거부한다
 - `herdr config check`는 `XDG_CONFIG_HOME` 아래 설정을 읽는다. 그래서 레포 설정을 홈에 깔지 않고 검사할 수 있다
@@ -431,6 +431,9 @@ F2 설계서 그리기 (seat-view)
 | 보는 칸: rsvg-convert가 실패한다(종료 0이 아님 · 시간 초과) | 그림 자리에 「그림 변환 실패: <경로>」 한 줄, 글은 그대로 (9번 질문 2-2) |
 | 보는 칸: 그림 파일 없는 mermaid 블록 | 코드로 보인다 (9번 질문 2-3) |
 | 보는 칸: glow가 없는 맥 | 설계서 글을 그대로(마크다운 원문) 보이고 맨 위에 「서식을 보려면 glow가 필요하다: brew install glow」 한 줄. 그림 줄 자리 표시 · 그림 그리기는 그대로 된다 (9번 질문 2-1) |
+| 보는 칸: 설계서 · glow 출력 · 질문 글에 터미널 신호(클립보드 쓰기 OSC 52 · 커서 옮김 · 그림 신호 등)가 들어 있다 | 화면 줄을 쓰기 전에 색 신호(SGR)와 링크(OSC 8)만 남기고 다른 신호 · 제어 글자는 지운다. 탭은 빈칸으로 편다 (뒤 PR 리뷰 1회차, step 17) |
+| 보는 칸: SVG 변환 중 보는 칸이 끝나거나 변환이 끊긴다 | 변환은 같은 폴더 임시 파일에 쓰고 성공했을 때만 캐시 이름으로 바꾼다. 끊기면 임시 파일을 지워 다음 Enter에 다시 변환한다 (뒤 PR 리뷰 1회차, step 17) |
+| 보는 칸: 큰 그림을 쓰는 중 칸 크기가 바뀐다 | 그림 신호를 끝까지 다 쓴다(일부만 쓰이면 남은 바이트를 이어 쓴다) (뒤 PR 리뷰 1회차, step 17) |
 | 보는 칸: glow가 실패한다(종료 0이 아님 · 시간 초과) | 그 글 덩어리만 원문으로 보이고 「글 서식 실패」 한 줄. 다른 덩어리는 그대로 |
 | 보는 칸: 코드 울타리 안 · 문장 안의 이미지 | 그림 줄로 보지 않고 glow에 그대로 준다 |
 | 보는 칸: 그림을 그린 칸에서 키를 누른다 | 그림을 지우고(`a=d`) 글 화면을 다시 그린다 |

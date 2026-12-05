@@ -7,12 +7,15 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import glob
+import hashlib
 import json
 import os
 import re
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -533,6 +536,19 @@ def phase_text(entries) -> str:
     return f"{progress_bar(p['done'], p['total'])} {p['done']}/{p['total']} {p['current']}".rstrip()
 
 
+_PHASE_HEAD_RE = re.compile(r"[▓░]+ \d+/\d+")
+
+
+def sidebar_step(phase: str, minutes: int) -> str:
+    """사이드바 $step 글: 막대 · 완료/전체 · 몇 분째. step 이름은 뺀다(기본 폭 26칸에서 잘려서).
+    몇 분째는 상태판 트랙 줄 「n분」과 같은 값이다. 단계를 못 읽으면 몇 분째만."""
+    parts = str(phase or "").split(" ")
+    head = " ".join(parts[:2])
+    if len(parts) >= 2 and _PHASE_HEAD_RE.fullmatch(head):
+        return f"{head} {minutes}분"
+    return f"{minutes}분"
+
+
 _CONDUCTOR_WORD = {"idle": "쉼", "done": "쉼", "working": "일함", "blocked": "승인 창", "unknown": "?"}
 _TRACK_MARK = {"working": "▶", "idle": "·", "done": "✓", "blocked": "!", "unknown": "?"}
 
@@ -1042,6 +1058,7 @@ def cmd_up(h: Herdr, a) -> int:
         "--timeout-min", f"{a.timeout_min:g}", "--interval", f"{a.interval:g}",
         "--gh-interval", f"{a.gh_interval:g}"])
     h("pane", "run", board_pane, board_cmd)
+    h("pane", "run", view_pane, " ".join(shlex.quote(x) for x in [sys.executable, os.path.abspath(__file__), "view"]))
     sid = str(uuid.uuid4())
     not_ready = False
     try:
@@ -1516,7 +1533,7 @@ class BoardLoop:
             phase = self._phase(cwd)
             waiting_word = "승인 창" if row["status"] == "blocked" else ("답 대기" if row.get("waiting") else "")
             if row.get("pane_id"):
-                self._report_meta(row["pane_id"], phase, waiting_word, now, warnings)
+                self._report_meta(row["pane_id"], sidebar_step(phase, row["minutes"]), waiting_word, now, warnings)
             tracks.append({
                 "name": name,
                 "track": start.get("track") or name,
@@ -1844,8 +1861,734 @@ def cmd_bar(a) -> int:
     return 0
 
 
+# ---- 보는 칸 (seat.py view): 읽기 전용 터미널 앱. curses 없이 직접 그린다 ----
+
+_FENCE_RE = re.compile(r"\s{0,3}(`{3,}|~{3,})")
+_IMAGE_LINE_RE = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+_ANSI_TOKEN_RE = re.compile(r"\x1b\[[0-9;:?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
+
+
+def split_doc(text: str) -> List[Tuple[str, str]]:
+    """설계서 글 → (text, 글 덩어리) · (image, 그림 줄). 그림 줄은 코드 울타리 밖에서 줄 전체가 이미지 하나인 줄.
+    빈칸 · 빈 줄만 있는 글 덩어리는 넣지 않는다."""
+    out: List[Tuple[str, str]] = []
+    buf: List[str] = []
+    fence: Optional[str] = None
+
+    def flush():
+        if buf and "\n".join(buf).strip():
+            out.append(("text", "\n".join(buf)))
+        buf.clear()
+
+    for line in text.splitlines():
+        m = _FENCE_RE.match(line)
+        if fence is None and m:
+            fence = m.group(1)[0] * 3
+        elif fence is not None and m and m.group(1).startswith(fence):
+            fence = None
+        elif fence is None and _IMAGE_LINE_RE.fullmatch(line.strip()):
+            flush()
+            out.append(("image", line.strip()))
+            continue
+        buf.append(line)
+    flush()
+    return out
+
+
+def clip_ansi(line: str, width: int) -> str:
+    """보이는 글자(ANSI 0칸 · 한글 2칸)가 width를 넘으면 신호는 지키며 잘라 …를 붙인다. 끝은 늘 ESC[0m."""
+    parts: List[Tuple[bool, str]] = []  # (신호인가, 조각)
+    pos = 0
+    for m in _ANSI_TOKEN_RE.finditer(line):
+        if m.start() > pos:
+            parts.append((False, line[pos:m.start()]))
+        parts.append((True, m.group(0)))
+        pos = m.end()
+    if pos < len(line):
+        parts.append((False, line[pos:]))
+    if sum(display_width(t) for sig, t in parts if not sig) <= width:
+        return line + "\x1b[0m"
+    out, used = "", 0
+    for sig, t in parts:
+        if sig:
+            out += t
+            continue
+        for c in t:
+            cw = display_width(c)
+            if used + cw > width - 1:
+                return out + "…\x1b[0m"
+            out += c
+            used += cw
+    return out + "…\x1b[0m"
+
+
+# OSC 8 링크는 칸마다 보이는 ASCII만 받는다(매개변수 칸엔 ; 없음 — 끝맺음 없는 ; 덩어리에서 시간이 제곱으로 늘지 않게)
+_SAFE_KEEP_RE = re.compile(r"\x1b\[[0-9;]*m|\x1b\]8;[\x20-\x3a\x3c-\x7e]*;[\x20-\x7e]*(?:\x07|\x1b\\)")
+_SAFE_DROP_RE = re.compile(
+    r"\x1b\[[0-?]*[ -/]*[@-~]?"  # CSI(커서 · 화면 지우기 · 보고 요청 등)
+    r"|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?"  # OSC(클립보드 52 · 창 제목 등)
+    r"|\x1b[P_^X][\s\S]*?(?:\x1b\\|$)"  # DCS · APC(그림) · PM · SOS
+    r"|\x1b[\s\S]?"  # 두 글자 ESC · 홀로 남은 ESC
+)
+_CTRL_RE = re.compile(r"[\x00-\x1f\x7f\x80-\x9f]")  # C0 · DEL · C1(8비트 CSI · OSC · ST 등)
+
+
+def safe_term(s: str) -> str:
+    """바깥 글을 화면에 내기 전에 거른다: 색(SGR)과 링크(OSC 8)만 남기고 다른 신호 · 제어 글자는 지운다."""
+    s = s.expandtabs(4)
+    out: List[str] = []
+    pos = 0
+    while pos < len(s):
+        i = s.find("\x1b", pos)
+        if i < 0:
+            out.append(_CTRL_RE.sub("", s[pos:]))
+            break
+        out.append(_CTRL_RE.sub("", s[pos:i]))
+        keep = _SAFE_KEEP_RE.match(s, i)
+        if keep:
+            out.append(keep.group(0))
+            pos = keep.end()
+            continue
+        drop = _SAFE_DROP_RE.match(s, i)
+        pos = drop.end() if drop and drop.end() > i else i + 1
+    return "".join(out)
+
+
+GLOW_TIMEOUT_S = 10
+GLOW_MISSING = "서식을 보려면 glow가 필요하다: brew install glow"
+
+# ---- 보는 칸 그림: worktree 안 PNG · SVG를 Kitty 그래픽으로 ----
+
+RSVG_TIMEOUT_S = 10
+RSVG_WIDTH = 1600
+RSVG_MISSING = "SVG를 그리려면 rsvg-convert가 필요하다: brew install librsvg"
+KITTY_CHUNK = 4096
+KITTY_DELETE = b"\x1b_Ga=d\x1b\\"
+_PNG_SIG = b"\x89PNG\r\n\x1a\n"
+
+
+def image_path(doc_path: str, link: str, root: str) -> Tuple[Optional[str], str]:
+    """그림 링크 → (풀린 실제 경로 또는 None, ok · outside · missing). 파일을 열지 않는다(realpath · stat만)."""
+    if "://" in link or os.path.isabs(link):
+        return None, "outside"
+    real = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(doc_path)), link))
+    top = os.path.realpath(root)
+    if real != top and not real.startswith(top.rstrip(os.sep) + os.sep):
+        return None, "outside"
+    if not os.path.isfile(real):
+        return None, "missing"
+    return real, "ok"
+
+
+def png_size(data: bytes) -> Optional[Tuple[int, int]]:
+    """PNG 머리(IHDR)의 (가로, 세로). PNG가 아니면 None."""
+    if len(data) < 24 or not data.startswith(_PNG_SIG) or data[12:16] != b"IHDR":
+        return None
+    w, h = struct.unpack(">II", data[16:24])
+    return (w, h) if w > 0 and h > 0 else None
+
+
+def fit_cells(img_w: int, img_h: int, cols: int, rows: int, cell_w: int, cell_h: int) -> Tuple[int, int]:
+    """비율을 지켜 cols × rows 칸 안에 맞는 (c, r). 둘 다 1 이상."""
+    cols, rows = max(1, cols), max(1, rows)
+    scale = min(cols * cell_w / img_w, rows * cell_h / img_h)
+    c = min(cols, max(1, int(round(img_w * scale / cell_w))))
+    r = min(rows, max(1, int(round(img_h * scale / cell_h))))
+    return c, r
+
+
+def kitty_chunks(png: bytes, c: int, r: int) -> List[bytes]:
+    """PNG를 Kitty 그래픽 신호 덩어리로. 덩어리마다 base64 4096바이트 이하, 마지막만 m=0."""
+    data = base64.b64encode(png)
+    pieces = [data[i:i + KITTY_CHUNK] for i in range(0, len(data), KITTY_CHUNK)] or [b""]
+    out = []
+    for i, piece in enumerate(pieces):
+        more = b"1" if i < len(pieces) - 1 else b"0"
+        head = b"a=T,f=100,c=%d,r=%d,q=2,m=%s" % (c, r, more) if i == 0 else b"m=" + more
+        out.append(b"\x1b_G" + head + b";" + piece + b"\x1b\\")
+    return out
+
+
+def _git_root(path: str) -> str:
+    """path가 든 worktree 루트(.git이 있는 가장 가까운 위 폴더). 없으면 path의 폴더."""
+    start = d = os.path.dirname(os.path.realpath(path))
+    while True:
+        if os.path.exists(os.path.join(d, ".git")):
+            return d
+        up = os.path.dirname(d)
+        if up == d:
+            return start
+        d = up
+
+VIEW_POLL_S = 0.5  # 키가 없어도 이 간격으로 파일 수정 시각을 본다
+VIEW_ESC_WAIT_S = 0.05  # Esc 뒤 이만큼 글자가 없으면 Esc 하나(화살표 신호와 가른다)
+_VIEW_KEYS = {b"\x1b[A": "up", b"\x1b[B": "down", b"\x1b[C": "right", b"\x1b[D": "left",
+              b"\x1bOA": "up", b"\x1bOB": "down", b"\x1bOC": "right", b"\x1bOD": "left",
+              b"\x1b[5~": "pgup", b"\x1b[6~": "pgdn", b"\t": "tab", b"\r": "enter", b"\n": "enter",
+              b" ": "space", b"j": "down", b"k": "up", b"q": "quit", b"\x03": "quit",
+              b"n": "next", b"p": "prev"}
+_VIEW_SEQ_RE = re.compile(rb"\x1b(?:\[[0-9;?]*[@-~]|O[@-~])")
+
+
+def parse_keys(buf: bytes) -> Tuple[List[str], bytes]:
+    """받은 바이트 → (키 이름들, 남은 바이트). 끝이 Esc 하나뿐이면 남겨 둔다(뒤에 신호가 올 수 있다)."""
+    keys: List[str] = []
+    i = 0
+    while i < len(buf):
+        if buf[i:i + 1] == b"\x1b":
+            m = _VIEW_SEQ_RE.match(buf, i)
+            if m:
+                keys.append(_VIEW_KEYS.get(m.group(0), "other"))
+                i = m.end()
+                continue
+            if i + 1 == len(buf) or (buf[i + 1:i + 2] in (b"[", b"O")
+                                     and re.fullmatch(rb"[0-9;?]*", buf[i + 2:])):
+                return keys, buf[i:]  # 덜 온 신호일 수 있다
+            keys.append("esc")
+            i += 1
+            continue
+        keys.append(_VIEW_KEYS.get(buf[i:i + 1], "other"))
+        i += 1
+    return keys, b""
+
+
+def _finn_order(item: dict) -> int:
+    kind = item.get("kind")
+    if kind == "question":
+        return 0 if item.get("blocks") else 1
+    return {"blocked": 2, "pr": 3}.get(kind, 4)
+
+
+def _item_key(item: dict) -> str:
+    kind = item.get("kind")
+    if kind == "question":
+        return f"q:{item.get('label')}"
+    if kind == "blocked":
+        return f"b:{item.get('name')}"
+    return f"p:{item.get('repo')}#{item.get('number')}"
+
+
+def _newest_doc(worktree) -> Optional[str]:
+    if not isinstance(worktree, str):
+        return None
+    root = os.path.expanduser(worktree)
+    docs = glob.glob(os.path.join(glob.escape(root), "docs", "*", "DESIGN-DOC.md"))
+    best = None
+    for d in docs:
+        try:
+            m = os.path.getmtime(d)
+        except OSError:
+            continue
+        if best is None or m > best[0]:
+            best = (m, d)
+    return best[1] if best else None
+
+
+class Viewer:
+    """보는 칸 상태와 그리기. 파일은 읽기만 한다."""
+
+    def __init__(self):
+        self.state = _state_dir()
+        self.board_path = os.path.join(self.state, "board.json")
+        self.q_path = os.path.join(self.state, "questions.jsonl")
+        self.board: Optional[dict] = None
+        self.questions = questions_state([])
+        self._mtimes: Dict[str, Optional[float]] = {}
+        self.tab = "finn"
+        self.selected: Optional[str] = None  # 고른 항목 열쇠(목록이 바뀌어도 같은 항목을 따라간다)
+        self.initial: Optional[set] = None  # 켤 때 있던 질문 이름표
+        self.visited: set = set()  # 고른 적 있는 질문 이름표
+        self.message = ""
+        self.doc_override: Optional[Tuple[str, str]] = None  # (트랙, 경로) 질문에서 Enter로 연 설계서
+        self.doc_index = 0
+        self.scroll = 0
+        self._doc_cache: Dict[str, Tuple[float, List[str]]] = {}
+        self._glow_cache: Dict[Tuple[str, int], List[str]] = {}  # (덩어리 sha256, 너비) → 줄(메모리에만)
+        self._image_rows: List[int] = []  # 지금 설계서 몸통에서 그림 줄 자리
+        self._image_links: List[str] = []  # 같은 순서의 그림 링크
+        self.showing: Optional[bytes] = None  # 지금 보이는 그림 PNG
+        self.drawn_at: Optional[Tuple[int, int]] = None  # 그림을 그린 칸 크기(바뀌면 다시 그린다)
+        self.dismissed = False  # 그림을 막 닫았다(지우는 신호 · 글 화면 다시 그리기)
+        self.page = 10
+
+    # ── 읽기 ──
+    def _mtime(self, path: str) -> Optional[float]:
+        try:
+            return os.path.getmtime(path)
+        except OSError:
+            return None
+
+    def reload(self) -> bool:
+        """두 파일 중 바뀐 것만 다시 읽는다. 돌려줌: 바뀌었나."""
+        changed = False
+        m = self._mtime(self.board_path)
+        if m != self._mtimes.get("board", -1):
+            self._mtimes["board"] = m
+            try:
+                with open(self.board_path, encoding="utf-8") as f:
+                    data = json.load(f)
+                self.board = data if isinstance(data, dict) else None
+            except (OSError, ValueError):
+                self.board = None
+            changed = True
+        m = self._mtime(self.q_path)
+        if m != self._mtimes.get("q", -1):
+            self._mtimes["q"] = m
+            self.questions = questions_state(_read_lines(self.q_path))
+            changed = True
+        if self.initial is None:
+            self.initial = {i.get("label") for i in self.items() if i.get("kind") == "question"}
+        return changed
+
+    def items(self) -> List[dict]:
+        finn = (self.board or {}).get("finn")
+        rows = [i for i in finn if isinstance(i, dict)] if isinstance(finn, list) else []
+        return sorted(rows, key=_finn_order)
+
+    def _sel_index(self, items: List[dict]) -> int:
+        keys = [_item_key(i) for i in items]
+        if self.selected in keys:
+            return keys.index(self.selected)
+        return 0
+
+    def _is_new(self, item: dict) -> bool:
+        label = item.get("label")
+        return (item.get("kind") == "question" and self.initial is not None and label not in self.initial
+                and label not in self.visited)
+
+    def track_docs(self) -> List[Tuple[str, str]]:
+        prefixes = (self.board or {}).get("repo_prefixes") or []
+        out = []
+        tracks = (self.board or {}).get("tracks")
+        for t in tracks if isinstance(tracks, list) else []:
+            if not isinstance(t, dict):
+                continue
+            doc = _newest_doc(t.get("worktree"))
+            if doc and doc not in [d for _, d in out]:
+                out.append((_short_track(str(t.get("track") or t.get("name") or ""), prefixes), doc))
+        return out
+
+    def current_doc(self) -> Optional[Tuple[str, str]]:
+        if self.doc_override:
+            return self.doc_override
+        docs = self.track_docs()
+        if not docs:
+            return None
+        self.doc_index %= len(docs)
+        return docs[self.doc_index]
+
+    def doc_lines(self, path: str) -> Optional[List[str]]:
+        m = self._mtime(path)
+        if m is None:
+            return None
+        cached = self._doc_cache.get(path)
+        if cached and cached[0] == m:
+            return cached[1]
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                lines = f.read().expandtabs(4).splitlines()
+        except OSError:
+            return None
+        self._doc_cache[path] = (m, lines)
+        return lines
+
+    # ── 키 ──
+    def key(self, k: str) -> bool:
+        """키 하나를 처리한다. 돌려줌: 끝내나."""
+        self.message = ""
+        if k == "quit":
+            return True
+        if self.showing is not None:  # 그림을 보는 중이면 어떤 키든 닫기만 한다
+            self.showing, self.drawn_at, self.dismissed = None, None, True
+            return False
+        if k == "tab":
+            self.tab = "doc" if self.tab == "finn" else "finn"
+            self.doc_override = None
+            self.scroll = 0
+            return False
+        if self.tab == "finn":
+            items = self.items()
+            if k in ("up", "down") and items:
+                i = self._sel_index(items) + (1 if k == "down" else -1)
+                i = max(0, min(len(items) - 1, i))
+                self.selected = _item_key(items[i])
+                if items[i].get("kind") == "question":
+                    self.visited.add(items[i].get("label"))
+            elif k == "enter" and items:
+                item = items[self._sel_index(items)]
+                self.selected = _item_key(item)
+                if item.get("kind") == "question":
+                    self.visited.add(item.get("label"))
+                ask = self.questions["asks"].get(item.get("label")) if item.get("kind") == "question" else None
+                doc = (ask or {}).get("doc")
+                path = os.path.expanduser(doc) if isinstance(doc, str) and doc else None
+                if path is None or not os.path.isfile(path):
+                    self.message = "근거 설계서 없음"
+                else:
+                    prefixes = (self.board or {}).get("repo_prefixes") or []
+                    self.doc_override = (_short_track(str(item.get("track") or ""), prefixes), path)
+                    self.tab = "doc"
+                    self.scroll = 0
+            return False
+        # 설계서 탭
+        if k == "esc":
+            self.tab = "finn"
+            self.doc_override = None
+            self.scroll = 0
+        elif k in ("left", "right") and not self.doc_override:
+            self.doc_index += 1 if k == "right" else -1
+            self.scroll = 0
+        elif k == "up":
+            self.scroll = max(0, self.scroll - 1)
+        elif k == "down":
+            self.scroll += 1
+        elif k == "pgup":
+            self.scroll = max(0, self.scroll - self.page)
+        elif k in ("pgdn", "space"):
+            self.scroll += self.page
+        elif k == "enter" and self._image_rows:
+            i = min(range(len(self._image_rows)), key=lambda j: abs(self._image_rows[j] - self.scroll))
+            self.open_image(self._image_links[i])
+        elif k == "next":
+            self.scroll = next((r for r in self._image_rows if r > self.scroll), self.scroll)
+        elif k == "prev":
+            self.scroll = next((r for r in reversed(self._image_rows) if r < self.scroll), self.scroll)
+        return False
+
+    # ── 그림 ──
+    def open_image(self, link: str) -> None:
+        """그림 줄 링크를 PNG로 풀어 self.showing에 둔다. 안 되면 안내 한 줄(self.message)."""
+        cur = self.current_doc()
+        if cur is None:
+            return
+        path, why = image_path(cur[1], link, _git_root(cur[1]))
+        if why == "outside":
+            self.message = "worktree 밖 그림"
+            return
+        if path is None:
+            self.message = f"그림 파일 없음: {link}"
+            return
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+        except OSError:
+            self.message = f"그림 파일 없음: {link}"
+            return
+        if path.lower().endswith(".svg"):
+            data = self._svg_png(path, data, link)
+            if data is None:
+                return
+        if png_size(data) is None:
+            self.message = f"그림 변환 실패: {link}"
+            return
+        self.showing, self.drawn_at = data, None
+
+    @staticmethod
+    def _convert_svg(path: str, cache: str) -> bool:
+        """rsvg-convert로 같은 폴더 임시 파일에 쓰고, 끝까지 된 PNG만 캐시 이름으로 옮긴다.
+        실패 · 시간 초과 · 끝내기(SystemExit)면 임시 파일을 지운다(subprocess.run이 자식을 먼저 죽인다)."""
+        tmp = None
+        try:
+            os.makedirs(os.path.dirname(cache), exist_ok=True)
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(cache), prefix=".", suffix=".png")
+            os.close(fd)
+            r = subprocess.run(["rsvg-convert", "-w", str(RSVG_WIDTH), "-o", tmp, path],
+                               capture_output=True, timeout=RSVG_TIMEOUT_S)
+            with open(tmp, "rb") as f:
+                ok = r.returncode == 0 and png_size(f.read(24)) is not None
+            if ok:
+                os.replace(tmp, cache)
+                tmp = None
+            return ok
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        finally:
+            if tmp is not None:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+
+    def _svg_png(self, path: str, svg: bytes, link: str) -> Optional[bytes]:
+        """SVG → PNG(상태 폴더 img/<sha256>.png에 캐시). 실패면 안내 한 줄과 None."""
+        cache = os.path.join(self.state, "img", hashlib.sha256(svg).hexdigest() + ".png")
+        if not os.path.isfile(cache):
+            if shutil.which("rsvg-convert") is None:
+                self.message = RSVG_MISSING
+                return None
+            if not self._convert_svg(path, cache):
+                self.message = f"그림 변환 실패: {link}"
+                return None
+        try:
+            with open(cache, "rb") as f:
+                return f.read()
+        except OSError:
+            self.message = f"그림 변환 실패: {link}"
+            return None
+
+    # ── 설계서 글 서식 ──
+    def _glow(self, chunk: str, width: int) -> List[str]:
+        """글 덩어리 하나를 glow로 그린다. 같은 덩어리 · 같은 너비면 다시 부르지 않는다(실패도 기억)."""
+        key = (hashlib.sha256(chunk.encode("utf-8")).hexdigest(), width)
+        if key in self._glow_cache:
+            return self._glow_cache[key]
+        try:
+            r = subprocess.run(["glow", "-s", "dark", "-w", str(max(1, width - 2)), "-"], input=chunk,
+                               capture_output=True, text=True, encoding="utf-8", errors="replace",
+                               timeout=GLOW_TIMEOUT_S)
+            ok = r.returncode == 0
+            out = r.stdout.splitlines() if ok else []
+        except (OSError, subprocess.TimeoutExpired):
+            ok, out = False, []
+        lines = out if ok else chunk.splitlines() + ["글 서식 실패"]
+        self._glow_cache[key] = lines
+        return lines
+
+    def render_doc(self, raw: List[str], width: int) -> List[str]:
+        """설계서 원문 줄 → 화면 몸통 줄. glow가 없으면 원문과 설치 안내 한 줄."""
+        has_glow = shutil.which("glow") is not None
+        body: List[str] = [] if has_glow else [GLOW_MISSING]
+        self._image_rows = []
+        self._image_links = []
+        n = 0
+        for kind, value in split_doc("\n".join(raw)):
+            if kind == "image":
+                n += 1
+                m = _IMAGE_LINE_RE.fullmatch(value)
+                alt = (m.group(1) if m else "") or os.path.basename(m.group(2) if m else value)
+                self._image_rows.append(len(body))
+                self._image_links.append(m.group(2) if m else value)
+                body.append(f"그림 {n} · {alt} · Enter로 보기")
+            elif has_glow:
+                body += self._glow(value, width)
+            else:
+                body += value.splitlines()
+        return body
+
+    # ── 그리기 ──
+    def _stale(self, now: float) -> str:
+        at = (self.board or {}).get("at")
+        if isinstance(at, (int, float)) and not isinstance(at, bool) and now - at > BAR_STALE_S:
+            return f"상태판 {int((now - at) // 60)}분 전"
+        return ""
+
+    def _head(self, left: str, right: str, width: int) -> str:
+        if right and display_width(left) + 2 + display_width(right) <= width:
+            return left + " " * (width - display_width(left) - display_width(right)) + right
+        return left
+
+    def _finn_lines(self, width: int, now: float) -> List[str]:
+        stale = self._stale(now)
+        right = "  ".join(x for x in (stale, "Tab 바꿈 · Enter 근거") if x)
+        lines = [self._head("[Finn 차례]  설계서", right, width)]
+        if self.board is None:
+            lines.append("상태판 기록 없음")
+            return lines
+        items = self.items()
+        if not items:
+            lines.append("기다리는 것 없음")
+            return lines
+        prefixes = self.board.get("repo_prefixes") or []
+        sel = self._sel_index(items)
+        for i, it in enumerate(items):
+            mark = "●" if i == sel else " "
+            kind = it.get("kind")
+            if kind == "question":
+                stop = " ⛔" if it.get("blocks") else ""
+                text = f"{mark} {it.get('label')}{stop} {_short_track(str(it.get('track') or ''), prefixes)}: " \
+                       f"{it.get('title')}"
+            elif kind == "blocked":
+                text = f"{mark} 승인 {it.get('name')}  {it.get('minutes', 0)}분"
+            else:
+                text = f"{mark} PR {it.get('repo')}#{it.get('number')} {it.get('title')}"
+            if self._is_new(it):
+                text = _fit(text, max(1, width - 3)) + " 새"
+            lines.append(text)
+        lines.append("─" * max(1, width))
+        lines += self._detail(items[sel])
+        return lines
+
+    def _detail(self, it: dict) -> List[str]:
+        kind = it.get("kind")
+        if kind == "blocked":
+            return [f"승인 창: {it.get('name')}", f"{it.get('minutes', 0)}분째 기다림"]
+        if kind == "pr":
+            return [f"머지 대기 PR: {it.get('repo')}#{it.get('number')}", str(it.get("title") or "")]
+        label = it.get("label")
+        ask = self.questions["asks"].get(label)
+        if ask is None:
+            return [f"{label} {it.get('title')}", "질문 파일에 아직 이 질문이 없다"]
+        out = [f"{label} {ask.get('title')}"]
+        if ask.get("question"):
+            out.append(str(ask.get("question")))
+        out.append("")
+        rec = ask.get("recommend")
+        for o in ask.get("options") or []:
+            if not isinstance(o, dict):
+                continue
+            line = f"  {o.get('key')}  {o.get('text')}"
+            if o.get("effect"):
+                line += f" — {o.get('effect')}"
+            if o.get("key") == rec:
+                line += "  ← 추천"
+            out.append(line)
+        out.append("")
+        out.append(f"이유: {ask.get('reason') or '-'}")
+        if label in self.questions["closed"]:
+            out.append(f"닫힘: {self.questions['closed'][label].get('type')}")
+        else:
+            out.append(f"답: 지휘 채팅에 「{label} {rec}」")
+        return out
+
+    def _doc_lines(self, width: int, rows: int) -> List[str]:
+        cur = self.current_doc()
+        title = f"  {cur[0]} {os.path.basename(cur[1])}" if cur else ""
+        lines = [" Finn 차례  [설계서]" + title]
+        if cur is None:
+            lines.append("열린 트랙 설계서 없음")
+            return lines
+        raw = self.doc_lines(cur[1])
+        if raw is None:
+            lines.append("근거 설계서 없음")
+            return lines
+        body = self.render_doc(raw, width)
+        self.page = max(1, rows - 2)
+        self.scroll = max(0, min(self.scroll, max(0, len(body) - (rows - 1))))
+        return lines + body[self.scroll:self.scroll + rows - 1]
+
+    def frame(self, width: int, rows: int, now: float) -> List[str]:
+        lines = self._finn_lines(width, now) if self.tab == "finn" else self._doc_lines(width, rows)
+        if self.message:
+            lines = lines[:rows - 1] + [""] * (rows - 1 - len(lines)) + [self.message]
+        # 화면 줄이 모두 지나는 한 곳: 바깥 글의 신호를 거른 뒤 신호는 0칸으로 세어 자른다
+        lines = [clip_ansi(safe_term(l), width) for l in lines[:rows]]
+        return lines + [""] * (rows - len(lines))
+
+
+def _write_all(fd: int, data: bytes) -> None:
+    """남은 바이트가 없을 때까지 쓴다. 신호(SIGWINCH)로 일부만 쓰이거나 끊겨도 나머지를 다시 쓴다."""
+    view = memoryview(data)
+    while view:
+        try:
+            n = os.write(fd, view)
+        except InterruptedError:
+            continue
+        view = view[n:]
+
+
+def _cell_px(fd: int) -> Tuple[int, int]:
+    """글자 칸 하나의 픽셀 (가로, 세로). 터미널이 0을 주면 1 : 2로 본다."""
+    import fcntl
+    import termios
+    try:
+        rows, cols, xpx, ypx = struct.unpack("HHHH", fcntl.ioctl(fd, termios.TIOCGWINSZ, b"\0" * 8))
+    except OSError:
+        return 10, 20
+    if rows and cols and xpx and ypx:
+        return max(1, xpx // cols), max(1, ypx // rows)
+    return 10, 20
+
+
+def _view_image(fd: int, viewer: "Viewer", width: int, rows: int, redraw: bool) -> None:
+    """그림을 화면을 지우고 그린다. 크기가 바뀌어 다시 그리면 앞 그림을 먼저 지운다."""
+    w, h = png_size(viewer.showing or b"") or (1, 1)
+    cw, ch = _cell_px(fd)
+    c, r = fit_cells(w, h, width, max(1, rows - 1), cw, ch)  # 맨 아래 한 줄은 남겨 화면이 밀리지 않게
+    out = (KITTY_DELETE if redraw else b"") + b"\x1b[2J\x1b[H" + b"".join(kitty_chunks(viewer.showing or b"", c, r))
+    _write_all(fd, out)
+    viewer.drawn_at = (width, rows)
+
+
+def _view_draw(fd: int, lines: List[str]) -> None:
+    out = "".join(f"\x1b[{i + 1};1H\x1b[2K{line}\x1b[0m" for i, line in enumerate(lines))
+    _write_all(fd, out.encode("utf-8", "replace"))
+
+
+def cmd_view(a) -> int:
+    import select
+    import signal
+    import termios
+    import tty
+
+    fin, fout = sys.stdin.fileno(), sys.stdout.fileno()
+    is_tty = os.isatty(fin)
+    old = termios.tcgetattr(fin) if is_tty else None
+    resized = [True]
+
+    def on_term(signum, frame):
+        raise SystemExit(0)
+
+    def on_winch(signum, frame):
+        resized[0] = True
+
+    prev_term = signal.signal(signal.SIGTERM, on_term)
+    prev_winch = signal.signal(signal.SIGWINCH, on_winch)
+    viewer = Viewer()
+    try:
+        if is_tty:
+            tty.setraw(fin)
+        _write_all(fout, b"\x1b[?1049h\x1b[?25l\x1b[2J")
+        last: Optional[List[str]] = None
+        buf = b""
+        while True:
+            changed = viewer.reload()
+            size = shutil.get_terminal_size((80, 24))
+            width, rows = max(10, size.columns), max(3, size.lines)
+            was_resized = resized[0]
+            if resized[0]:
+                resized[0] = False
+                last = None
+                if viewer.showing is None:
+                    _write_all(fout, b"\x1b[2J")
+            if viewer.dismissed:
+                viewer.dismissed = False
+                last = None
+                _write_all(fout, KITTY_DELETE + b"\x1b[2J")
+            if viewer.showing is not None:
+                if viewer.drawn_at != (width, rows) or was_resized:
+                    _view_image(fout, viewer, width, rows, redraw=viewer.drawn_at is not None)
+            else:
+                frame = viewer.frame(width, rows, time.time())
+                if changed or frame != last:
+                    _view_draw(fout, frame)
+                    last = frame
+            try:
+                ready, _, _ = select.select([fin], [], [], VIEW_POLL_S)
+            except InterruptedError:
+                continue
+            if not ready:
+                continue
+            else:
+                chunk = os.read(fin, 1024)
+                if not chunk:
+                    return 0
+                buf += chunk
+                keys, buf = parse_keys(buf)
+            for k in keys:
+                if viewer.key(k):
+                    return 0
+            if buf:
+                more, _, _ = select.select([fin], [], [], VIEW_ESC_WAIT_S)
+                if not more:  # 뒤에 글자가 없으면 Esc 하나(돌아가기)
+                    buf = b""
+                    if viewer.key("esc"):
+                        return 0
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        # q · 예외 · Ctrl-C · SIGTERM 모두 터미널을 되돌린다
+        try:
+            _write_all(fout, (KITTY_DELETE if viewer.showing is not None else b"") + b"\x1b[0m\x1b[?25h\x1b[?1049l")
+        except OSError:
+            pass
+        if old is not None:
+            termios.tcsetattr(fin, termios.TCSANOW, old)  # 출력이 막혀도 기다리지 않는다
+        signal.signal(signal.SIGTERM, prev_term)
+        signal.signal(signal.SIGWINCH, prev_winch)
+
+
 LOCAL_CMDS = {"ask": cmd_ask, "answer": cmd_answer, "withdraw": cmd_withdraw, "label": cmd_label,
-                 "bar": cmd_bar}
+                 "bar": cmd_bar, "view": cmd_view}
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -1872,6 +2615,7 @@ def _parser() -> argparse.ArgumentParser:
     lb = sub.add_parser("label", help="이름표의 질문을 JSON으로 낸다")
     lb.add_argument("label")
     sub.add_parser("bar", help="탭 줄 오른쪽 한 줄(board.json만 읽는다)")
+    sub.add_parser("view", help="보는 칸: Finn 차례 · 설계서(읽기 전용)")
     for sp in (up, tr, bd):
         sp.add_argument("--session")
     for sp in (up, tr):

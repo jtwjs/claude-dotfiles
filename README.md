@@ -25,6 +25,8 @@
 ```bash
 brew install jq oven-sh/bun/bun
 brew install --cask font-d2coding   # Ghostty 한글 글꼴(ghostty/config.ghostty)
+brew install glow      # seat 보는 칸 설계서 글 서식(없으면 원문과 안내 한 줄로 떨어진다)
+brew install librsvg   # seat 보는 칸 SVG 그림(없으면 안내 한 줄로 떨어진다)
 bun add -g ccstatusline@2.2.19
 curl -fsSL https://plannotator.ai/install.sh -o /tmp/pn-install.sh && bash /tmp/pn-install.sh --minimal --verify-attestation   # plannotator 바이너리만(훅·설정은 플러그인이 맡는다)
 git clone https://github.com/jtwjs/claude-dotfiles.git ~/orca/claude-dotfiles

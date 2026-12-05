@@ -21,6 +21,9 @@
     "lint": "bash -n sync.sh claude/statusline-*.sh claude/bin/daily-hub && python3 -I -c \"import ast,sys;[ast.parse(open(f).read(),f) for f in sys.argv[1:]]\" claude/statusline-*.py herdr/seat/*.py && find . -name \"*.json\" -not -path \"./.git/*\" -print0 | xargs -0 -n1 jq empty",
     "typecheck": "",
     "test": "python3 -m unittest discover -s herdr/seat -p \"test_*.py\"",
+    "$step": {
+      "test": "python3 herdr/seat/step_tests.py {since}"
+    },
     "build": ""
   },
   "test": {

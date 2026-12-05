@@ -13,6 +13,7 @@ import atexit
 import itertools
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -339,3 +340,177 @@ def add_worktree(repo: Path, path: Path, branch: str) -> str:
     """main HEAD에서 새 브랜치로 worktree를 더하고 그 HEAD sha를 돌려준다."""
     git(repo, "worktree", "add", "-q", "-b", branch, str(path))
     return git(path, "rev-parse", "HEAD")
+
+
+# ── 보는 칸을 가짜 터미널(pty)에서 띄우기 (step 12부터) ─────────
+KEY = {"tab": b"\t", "enter": b"\r", "esc": b"\x1b", "up": b"\x1b[A", "down": b"\x1b[B",
+       "right": b"\x1b[C", "left": b"\x1b[D", "pgup": b"\x1b[5~", "pgdn": b"\x1b[6~", "space": b" "}
+
+_SEQ = re.compile(rb"\x1b\[([0-9;?]*)([@-~])|\x1b_.*?\x1b\\|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]|\r|\n",
+                  re.S)
+
+
+class Screen:
+    """출력 신호 → 화면 줄. 보는 칸이 쓰는 것만 안다: 커서 옮김(H) · 줄 지우기(K · 2K) · 화면 지우기(2J · J) ·
+    대체 화면(?1049h/l) · CR · LF. 색(SGR)과 Kitty(APC) · OSC는 버린다. 글자 칸은 글자 수로 센다(한글 2칸 아님)."""
+
+    def __init__(self, rows: int, cols: int):
+        self.rows, self.cols = rows, cols
+        self.lines = [""] * rows
+        self.r = self.c = 0
+
+    def _put(self, text: str) -> None:
+        line = self.lines[self.r].ljust(self.c)
+        self.lines[self.r] = line[:self.c] + text + line[self.c + len(text):]
+        self.c += len(text)
+
+    def _down(self) -> None:
+        if self.r == self.rows - 1:
+            self.lines = self.lines[1:] + [""]
+        else:
+            self.r += 1
+
+    def feed(self, text: str) -> None:
+        pos = 0
+        data = text.encode("utf-8", "surrogateescape")
+        for m in _SEQ.finditer(data):
+            if m.start() > pos:
+                self._put(data[pos:m.start()].decode("utf-8", "replace"))
+            pos = m.end()
+            tok = m.group(0)
+            if tok == b"\r":
+                self.c = 0
+            elif tok == b"\n":
+                self._down()
+            elif m.group(2) is not None:
+                params, final = m.group(1).decode(), m.group(2).decode()
+                nums = [int(x) if x.isdigit() else 0 for x in params.lstrip("?").split(";")] if params else []
+                if final == "H" or final == "f":
+                    self.r = max(1, nums[0] if nums else 1) - 1
+                    self.c = max(1, nums[1] if len(nums) > 1 else 1) - 1
+                    self.r = min(self.r, self.rows - 1)
+                elif final == "K":
+                    mode = nums[0] if nums else 0
+                    if mode == 2:
+                        self.lines[self.r] = ""
+                    elif mode == 0:
+                        self.lines[self.r] = self.lines[self.r][:self.c]
+                elif final == "J":
+                    mode = nums[0] if nums else 0
+                    if mode == 2 or mode == 3:
+                        self.lines = [""] * self.rows
+                    elif mode == 0:
+                        self.lines[self.r] = self.lines[self.r][:self.c]
+                        self.lines[self.r + 1:] = [""] * (self.rows - self.r - 1)
+                elif final in ("h", "l") and params.startswith("?1049"):
+                    self.lines = [""] * self.rows
+                    self.r = self.c = 0
+        if pos < len(data):
+            self._put(data[pos:].decode("utf-8", "replace"))
+
+    def text(self) -> str:
+        return "\n".join(l.rstrip() for l in self.lines)
+
+
+class ViewPty:
+    """`seat.py view`를 pty에서 띄운다. 화면은 Screen으로 본다. 테스트가 끝나면(실패해도) 끄고 닫는다."""
+
+    def __init__(self, test: unittest.TestCase, env: dict, rows: int = 30, cols: int = 90):
+        import fcntl
+        import pty
+        import struct
+        import termios
+        self.termios = termios
+        self.rows, self.cols = rows, cols
+        self.master, self.slave = pty.openpty()
+        fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+        self.attrs_before = self.attrs()
+        self.raw = b""
+        self.screen = Screen(rows, cols)
+        slave = self.slave
+        # 제어 터미널로 잡지 않는다: macOS는 세션 리더가 끝나면 제어 터미널 slave를 회수해 끝난 뒤 tcgetattr이 ENOTTY다(실측).
+        # 그래서 커널 SIGWINCH는 오지 않는다 — 크기를 바꾸는 테스트는 신호를 직접 보낸다
+        self.proc = subprocess.Popen([sys.executable, str(SEAT_PY), "view"], stdin=slave, stdout=slave,
+                                     stderr=slave, env=env, start_new_session=True, close_fds=True)
+        test.addCleanup(self.close)
+
+    def pump(self, wait: float = 0.1) -> None:
+        import select
+        end = time.time() + wait
+        while True:
+            left = max(0.0, end - time.time())
+            ready, _, _ = select.select([self.master], [], [], left)
+            if not ready:
+                return
+            try:
+                chunk = os.read(self.master, 65536)
+            except OSError:
+                return
+            if not chunk:
+                return
+            self.raw += chunk
+            self.screen = Screen(self.rows, self.cols)
+            self.screen.feed(self.raw.decode("utf-8", "surrogateescape"))
+
+    def text(self) -> str:
+        return self.screen.text()
+
+    def resize(self, rows: int, cols: int) -> None:
+        """pty 크기를 바꾸고 SIGWINCH를 보낸다(커널이 보내는 것과 겹쳐도 다시 그리기만 한 번 더)."""
+        import fcntl
+        import struct
+        fcntl.ioctl(self.slave, self.termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+        self.rows, self.cols = rows, cols
+        self.screen = Screen(rows, cols)
+        self.proc.send_signal(signal.SIGWINCH)
+
+    def attrs(self) -> list:
+        """slave 터미널 설정. lflag의 PENDIN은 뺀다: macOS는 ICANON을 다시 켜면 커널이 이 비트를 세우고
+        사용자 코드가 다음 read 전까지 지우지 못한다(실측 0x5cb → 0x200005cb)."""
+        a = self.termios.tcgetattr(self.slave)
+        a[3] &= ~self.termios.PENDIN
+        return a
+
+    def wait_for(self, pred, timeout: float = 8.0):
+        """pred(화면 글)가 참이 될 때까지 읽는다. 돌려줌: 참이 된 화면 글 · 끝내 아니면 None."""
+        end = time.time() + timeout
+        while time.time() < end:
+            self.pump(0.1)
+            t = self.text()
+            if pred(t):
+                return t
+        return None
+
+    def wait_text(self, word: str, timeout: float = 8.0):
+        return self.wait_for(lambda t: word in t, timeout)
+
+    def line(self, word: str):
+        return next((l for l in self.text().splitlines() if word in l), None)
+
+    def send(self, *keys) -> None:
+        for k in keys:
+            os.write(self.master, KEY.get(k, k.encode() if isinstance(k, str) else k))
+            time.sleep(0.15)  # Esc 하나와 화살표 신호가 이어 붙지 않게
+            self.pump(0.05)
+
+    def wait_exit(self, timeout: float = 5.0):
+        end = time.time() + timeout
+        while time.time() < end:
+            self.pump(0.1)
+            if self.proc.poll() is not None:
+                self.pump(0.2)
+                return self.proc.returncode
+        return None
+
+    def close(self) -> None:
+        # 기다리는 동안 master를 비운다: 자식이 끝나며 쓴 글을 아무도 안 읽으면 macOS에서 자식이 끝나지 못한다(구현 세션 실측)
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            if self.wait_exit(3) is None:
+                self.proc.kill()
+                self.wait_exit(3)
+        for fd in (self.master, self.slave):
+            try:
+                os.close(fd)
+            except OSError:
+                pass

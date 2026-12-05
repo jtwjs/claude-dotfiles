@@ -82,29 +82,54 @@
       "summary": "테스트 527320e · 구현 c0fe4ee — 앞 PR 리뷰 1회차 수정: 끝나지 않았거나 깨진 phase가 있는 worktree는 지울 후보가 아님, 넣기 직전 git 상태 · HEAD 다시 보기(바뀌었거나 git 실패면 미룸 worktree changed), 바깥 명령 출력은 못 읽는 바이트를 바꿈 글자로, git status는 --no-optional-locks. 판정 둘 통과(전체 220개). 리뷰 재현 셋을 고친 코드로 다시 돌림: phase 미완 · 스캔 뒤 바뀜 둘 다 깨우지 않음, ps 바이트에도 상태판 정상. 구현 선택: 다시 보기 rev-parse에도 --no-optional-locks, head 없는 지난 후보는 미룸. 설계 변경(지울 후보 조건)은 지휘 수용"
     },
     {
+      "step": 16,
+      "name": "sidebar-step-row",
+      "status": "completed",
+      "tdd": true,
+      "summary": "테스트 06f8579(설정 테스트 31621a3 포함) · 구현 a2b1fd0 — 앞 PR 사람 확인 수정: 사이드바 rows를 [[state_icon, agent], [$step], [$waiting]]로(단계 둘째 줄), 사이드바 단계 글은 sidebar_step = 막대 · 숫자 · 몇 분째(사용자 결정, step 이름 뺌). 몇 분째는 상태판 트랙 줄 「n분」과 같은 row[minutes]. 판정 둘 통과(전체 228개). 레포 herdr/config.toml과 이 맥 ~/.config/herdr/config.toml diff 없음(읽기만 함). 예: ▓▓▓▓░ 11/15 3분(15칸). 구현 선택: 막대 · 숫자 판정은 앞 두 낱말이 [▓░]+ \\d+/\\d+에 통째로 맞을 때"
+    },
+    {
       "step": 11,
       "name": "measure-viewer-tools",
-      "status": "pending",
+      "status": "completed",
       "tdd": false,
-      "kind": "measure"
+      "kind": "measure",
+      "summary": "측정(코드 변경 0). 설치: glow 3.1.0 · librsvg 2.63.4_1(rsvg-convert 2.63.4, cairo 1.18.6 · pango 1.58.2 · fontconfig 2.18.4) — 사람 승인(지휘 전달). 첫 설치는 옛 fontconfig 2.18.2의 끊긴 링크(/opt/homebrew/etc/fonts/conf.d 24개)로 실패 → 폴더를 fonts.bak-20261205로 옮기고(지우지 않음) `brew reinstall fontconfig` 뒤 성공(사람 승인). 딸린 업그레이드 brotli 1.2.1 · glib 2.90.2. ① `printf … | glow -s dark -w 40 -` 출력에 ESC[ 6줄, `env -i`로도 남음 — 색 유지(확인함), CLICOLOR_FORCE 불필요 ② -w 40 보이는 칸 최대 38, 40 넘는 줄 0(확인함) ③ `glow -s dark -w 54 - < DESIGN-DOC.md` 0.100 · 0.102 · 0.093s, 중앙값 0.100s(확인함) ④ `rsvg-convert -w 1600` 한글 SVG rc 0, 첫 0.831s(글꼴 캐시) 뒤 0.256 · 0.274 · 0.277s, PNG를 열어 한글이 바르게 보임(확인함) ⑤ 이름 붙인 시험 세션에서 c=40 · r=10 Kitty 그림: herdr가 신호를 글자로 찍지 않음(확인함), 사람이 「그림 40칸 안에 잘 보여」로 확인 — 통과(사람 확인, 너비). 높이 10줄은 따로 확인 안 함. 시험 세션 seatview-kitty는 멈춤"
     },
     {
       "step": 12,
       "name": "viewer-app",
-      "status": "pending",
-      "tdd": true
+      "status": "completed",
+      "tdd": true,
+      "summary": "테스트 b7cc04a · 재판정 테스트 55c8a88 · 구현 a7a2035 — 보는 칸 앱 틀: seat.py view(원시 모드 · 대체 화면, 끝날 때 되돌림), Finn 차례 탭(멈춤 질문 → 질문 → 승인 → PR, 고른 질문의 선택지 · 추천 · 이유 · 답 줄, 새 표시), 설계서 탭(질문 doc 또는 열린 트랙 최신 DESIGN-DOC 원문), seat up 아래 칸에 view. 재판정: 구현 세션이 pty 도우미의 macOS 오류 셋을 지적 → 검증 세션이 둘 재현(끝난 뒤 slave ENOTTY · PENDIN 비트) · 도우미를 고침(제어 터미널 안 잡음 · PENDIN 뺌 · close가 master를 비움). 판정: 구현 커밋은 seat.py만 바꿈(테스트 무변경), tests_unchanged 55c8a88은 뒤 커밋의 .claude/harness.json(검증 세션 몫) 때문에 1. tests_pass 통과 — step 테스트 200개 111초(이전 전체 228개 344.6초). 시험 세션 보는 칸 첫 줄: 「[Finn 차례]  설계서 … Tab 바꿈 · Enter 근거」. 구현 선택: 키 대기 0.5초 · Esc 판정 0.05초 · TCSANOW · 고른 항목은 열쇠로 따라감 · ask가 없으면 「질문 파일에 아직 이 질문이 없다」 · Ctrl-C도 끝냄"
     },
     {
       "step": 13,
       "name": "viewer-design-glow",
-      "status": "pending",
-      "tdd": true
+      "status": "completed",
+      "tdd": true,
+      "summary": "테스트 b6c4b38 · 구현 da99166 — 설계서 글 서식: split_doc(그림 줄 · 글 덩어리, 울타리 안 · 문장 안 이미지는 글) · clip_ansi(ANSI 0칸 · 한글 2칸, 끝 ESC[0m), 덩어리마다 glow -s dark -w <너비-2> -(10초), (sha256, 너비) 메모리 캐시, 그림 줄 자리 「그림 n · 설명 · Enter로 보기」, glow 없음 · 실패 길, n · p, README 두 줄. 판정 둘 통과(step 테스트 212개 125초). 진짜 glow 3.1.0으로 이 트랙 DESIGN-DOC을 60칸 pty에 30쪽 넘겨 봄: 색 있음 · 가장 넓은 줄 57칸(확인함). 테스트로 못 잡는 길: glow 시간 초과 분기 · n/p 키. 구현 선택: 실패 결과도 캐시 · 설명이 비면 파일 이름 · 닫는 울타리는 같은 글자 · 줄 끝 ESC[0m 두 번(보이는 효과 없음)"
     },
     {
       "step": 14,
       "name": "viewer-images",
-      "status": "pending",
-      "tdd": true
+      "status": "completed",
+      "tdd": true,
+      "summary": "테스트 2a8d366 · 구현 e8c3554 — 보는 칸 그림: image_path(realpath로 worktree 루트 안 판정, 열지 않음) · png_size · fit_cells · kitty_chunks, PNG는 그대로 · SVG는 rsvg-convert -w 1600 → <상태 폴더>/img/<sha256>.png 캐시, 키를 누르면 a=d 뒤 글 화면, 크기가 바뀌면 다시 그림. 판정 둘 통과(step 테스트 224개 136초). 구현 세션 스크래치 확인: 30×90 → 20×40에서 c=90 r=22 → c=40 r=10. 테스트로 못 잡는 길: rsvg 시간 초과 · 진짜 칸 픽셀(_cell_px) · 크기 바뀜 다시 그리기. 구현 선택: 루트는 위로 올라가며 .git이 있는 첫 폴더(없으면 설계서 폴더) · Enter는 scroll에 가장 가까운 그림 줄 · 그림 중 키는 닫기만(q · Ctrl-C는 a=d 뒤 끝) · rows-1 줄 안에 맞춤 · 칸 픽셀 0이면 10×20 · 변환 실패면 반쯤 쓴 캐시를 지움 · 캐시가 있으면 rsvg 없이도 그림"
+    },
+    {
+      "step": 17,
+      "name": "review-fix-viewer",
+      "status": "completed",
+      "tdd": true,
+      "summary": "테스트 19219b2 · 재판정 테스트 7a1117b · 구현 2aabc0e — 화면 줄은 Viewer.frame에서 safe_term(색 SGR · 링크 OSC 8만 남김) 뒤 자름, SVG는 img/ 임시 파일에 쓰고 PNG일 때만 캐시 이름으로 옮김(예외 · SIGTERM이면 자식을 기다린 뒤 지움), 화면 · 그림 신호는 _write_all로 끝까지 씀. 재판정: step 14 테스트가 rsvg -o 자리를 캐시 이름으로 묶어 step 17 스펙과 부딪힘(구현 세션 알림) → 검증 세션 스펙 실수, 테스트를 「같은 폴더 . 임시 파일 · 끝나면 캐시만 남음」으로 고침. 판정 둘 통과(step 테스트 231개 155초). 리뷰 재현 다시 돌림: 끊긴 변환 뒤 img/ 비어 있음 · 다음 열기는 다시 변환. 테스트로 못 잡는 길: 끝낼 때 pty가 꽉 차 있으면 되돌리기 신호 쓰기가 기다림(전에는 일부를 잃음)"
+    },
+    {
+      "step": 18,
+      "name": "review-fix-filter",
+      "status": "completed",
+      "tdd": true,
+      "summary": "테스트 2ae3c1c · 구현 ff5829f — safe_term 정규식 두 줄: 지우는 제어 글자에 C1(U+0080~009F), 남기는 OSC 8은 칸마다 보이는 ASCII만(매개변수 칸 ; 없음). 판정 둘 통과(step 테스트 235개 156초). 리뷰 재현 다시 돌림: 16k자 0.000초 · C1 · 링크 칸 제어 글자 남은 것 0. 검증 세션 추가 실측: 나쁜 꼴 8가지 10만 자 모두 0.02초 안. 구현 선택: ASCII 밖 글자가 든 링크 주소(퍼센트 인코딩 안 된 한글 주소)는 링크를 버리고 보이는 글자만 남김"
     }
   ],
   "reviews": [
@@ -121,6 +146,31 @@
     {
       "at": "2026-12-05T20:14:54+09:00",
       "head": "c0fe4ee",
+      "issues": []
+    },
+    {
+      "at": "2026-12-05",
+      "head": "731171d",
+      "pr": "뒤 PR 1회차",
+      "issues": [
+        "SVG 캐시를 최종 경로에 바로 써서 끊긴 변환이 망가진 캐시를 남김(🟡, 재현)",
+        "설계서 · glow 출력 · 질문 글의 터미널 신호(OSC 52 등)를 거르지 않고 냄(🟡 보안, 재현)",
+        "그림 신호를 os.write 한 번으로 써 SIGWINCH 때 일부만 나감(🟢 실제 환경, 재현)"
+      ]
+    },
+    {
+      "at": "2026-12-05",
+      "head": "5111357",
+      "pr": "뒤 PR 2회차(고친 곳만)",
+      "issues": [
+        "safe_term이 8비트 제어 글자(U+0080~009F)와 OSC 8 칸 안 제어 글자를 거르지 않음(🟡 보안, 재현)",
+        "OSC 8 정규식이 끝맺지 않은 ;가 많은 입력에서 길이 제곱 시간(🟡 실제 환경, 재현)"
+      ]
+    },
+    {
+      "at": "2026-12-05",
+      "head": "ff5829f",
+      "pr": "뒤 PR 3회차(고친 곳만 — 정규식 두 줄)",
       "issues": []
     }
   ]
