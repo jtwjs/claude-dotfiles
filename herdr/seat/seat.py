@@ -2476,7 +2476,7 @@ _VIEW_KEYS = {b"\x1b[A": "up", b"\x1b[B": "down", b"\x1b[C": "right", b"\x1b[D":
               b"\x1bOA": "up", b"\x1bOB": "down", b"\x1bOC": "right", b"\x1bOD": "left",
               b"\x1b[5~": "pgup", b"\x1b[6~": "pgdn", b"\t": "tab", b"\r": "enter", b"\n": "enter",
               b" ": "space", b"j": "down", b"k": "up", b"q": "quit", b"\x03": "quit",
-              b"n": "next", b"p": "prev"}
+              **{str(d).encode(): str(d) for d in range(1, 10)}}
 _VIEW_SEQ_RE = re.compile(rb"\x1b(?:\[[0-9;?]*[@-~]|O[@-~])")
 
 
@@ -2502,139 +2502,68 @@ def parse_keys(buf: bytes) -> Tuple[List[str], bytes]:
     return keys, b""
 
 
-def _finn_order(item: dict) -> int:
-    kind = item.get("kind")
-    if kind == "question":
-        return 0 if item.get("blocks") else 1
-    return {"blocked": 2, "pr": 3}.get(kind, 4)
-
-
-def _item_key(item: dict) -> str:
-    kind = item.get("kind")
-    if kind == "question":
-        return f"q:{item.get('label')}"
-    if kind == "blocked":
-        return f"b:{item.get('name')}"
-    return f"p:{item.get('repo')}#{item.get('number')}"
+_THREAD_ID_RE = re.compile(r"msg_[0-9A-Za-z]{6,64}")
 
 
 class Viewer:
-    """보는 칸 상태와 그리기. 파일은 읽기만 한다."""
+    """오른쪽 칸(내 일과 지난 일) 상태와 그리기. board.json만 읽고 어떤 파일에도 쓰지 않는다."""
 
     def __init__(self):
         self.state = _state_dir()
         self.board_path = os.path.join(self.state, "board.json")
         self.board: Optional[dict] = None
-        self._mtimes: Dict[str, Optional[float]] = {}
-        self.selected: Optional[str] = None  # 고른 항목 열쇠(목록이 바뀌어도 같은 항목을 따라간다)
-        self.initial: Optional[set] = None  # 켤 때 있던 질문 이름표
-        self.visited: set = set()  # 고른 적 있는 질문 이름표
+        self._mtime_seen: Optional[float] = -1.0
+        self.row_threads: List[Optional[str]] = []  # 지난 frame의 번호 [n]마다 스레드 id
+        self.message = ""
 
     # ── 읽기 ──
-    def _mtime(self, path: str) -> Optional[float]:
-        try:
-            return os.path.getmtime(path)
-        except OSError:
-            return None
-
     def reload(self) -> bool:
-        """board.json이 바뀌었으면 다시 읽는다. 돌려줌: 바뀌었나."""
-        changed = False
-        m = self._mtime(self.board_path)
-        if m != self._mtimes.get("board", -1):
-            self._mtimes["board"] = m
-            try:
-                with open(self.board_path, encoding="utf-8") as f:
-                    data = json.load(f)
-                self.board = data if isinstance(data, dict) else None
-            except (OSError, ValueError):
-                self.board = None
-            changed = True
-        if self.initial is None:
-            self.initial = {i.get("label") for i in self.items() if i.get("kind") == "question"}
-        return changed
-
-    def items(self) -> List[dict]:
-        finn = (self.board or {}).get("finn")
-        rows = [i for i in finn if isinstance(i, dict)] if isinstance(finn, list) else []
-        return sorted(rows, key=_finn_order)
-
-    def _sel_index(self, items: List[dict]) -> int:
-        keys = [_item_key(i) for i in items]
-        if self.selected in keys:
-            return keys.index(self.selected)
-        return 0
-
-    def _is_new(self, item: dict) -> bool:
-        label = item.get("label")
-        return (item.get("kind") == "question" and self.initial is not None and label not in self.initial
-                and label not in self.visited)
+        """board.json 수정 시각이 바뀌었으면 다시 읽는다. 돌려줌: 바뀌었나."""
+        try:
+            m: Optional[float] = os.path.getmtime(self.board_path)
+        except OSError:
+            m = None
+        if m == self._mtime_seen:
+            return False
+        self._mtime_seen = m
+        try:
+            with open(self.board_path, encoding="utf-8") as f:
+                data = json.load(f)
+            self.board = data if isinstance(data, dict) else None
+        except (OSError, ValueError):
+            self.board = None
+        return True
 
     # ── 키 ──
     def key(self, k: str) -> bool:
-        """키 하나를 처리한다. 돌려줌: 끝내나."""
+        """키 하나를 처리한다. 돌려줌: 끝내나. 숫자 키만 그 줄 스레드를 plannotator로 연다."""
         if k == "quit":
             return True
-        items = self.items()
-        if k in ("up", "down") and items:
-            i = self._sel_index(items) + (1 if k == "down" else -1)
-            i = max(0, min(len(items) - 1, i))
-            self.selected = _item_key(items[i])
-            if items[i].get("kind") == "question":
-                self.visited.add(items[i].get("label"))
+        if k in tuple("123456789"):
+            self.message = self._open(int(k))
         return False
 
+    def _open(self, n: int) -> str:
+        tid = self.row_threads[n - 1] if n <= len(self.row_threads) else None
+        if not isinstance(tid, str) or not _THREAD_ID_RE.fullmatch(tid):
+            return "열 스레드 없음"
+        if shutil.which("plannotator") is None:
+            return "plannotator 없음"
+        try:
+            subprocess.Popen(["plannotator", "inbox", "--open", tid], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError:
+            return "plannotator 실행 실패"
+        return "스레드 여는 중"
+
     # ── 그리기 ──
-    def _stale(self, now: float) -> str:
-        at = (self.board or {}).get("at")
-        if isinstance(at, (int, float)) and not isinstance(at, bool) and now - at > BAR_STALE_S:
-            return f"상태판 {int((now - at) // 60)}분 전"
-        return ""
-
-    def _head(self, left: str, right: str, width: int) -> str:
-        if right and display_width(left) + 2 + display_width(right) <= width:
-            return left + " " * (width - display_width(left) - display_width(right)) + right
-        return left
-
-    def _finn_lines(self, width: int, now: float) -> List[str]:
-        lines = [self._head("Finn 차례", self._stale(now), width)]
-        if self.board is None:
-            lines.append("상태판 기록 없음")
-            return lines
-        items = self.items()
-        if not items:
-            lines.append("기다리는 것 없음")
-            return lines
-        prefixes = self.board.get("repo_prefixes") or []
-        sel = self._sel_index(items)
-        for i, it in enumerate(items):
-            mark = "●" if i == sel else " "
-            kind = it.get("kind")
-            if kind == "question":
-                stop = " ⛔" if it.get("blocks") else ""
-                text = f"{mark} {it.get('label')}{stop} {_short_track(str(it.get('track') or ''), prefixes)}: " \
-                       f"{it.get('title')}"
-            elif kind == "blocked":
-                text = f"{mark} 승인 {it.get('name')}  {it.get('minutes', 0)}분"
-            else:
-                text = f"{mark} PR {it.get('repo')}#{it.get('number')} {it.get('title')}"
-            if self._is_new(it):
-                text = _fit(text, max(1, width - 3)) + " 새"
-            lines.append(text)
-        lines.append("─" * max(1, width))
-        lines += self._detail(items[sel])
-        return lines
-
-    def _detail(self, it: dict) -> List[str]:
-        kind = it.get("kind")
-        if kind == "blocked":
-            return [f"승인 창: {it.get('name')}", f"{it.get('minutes', 0)}분째 기다림"]
-        if kind == "pr":
-            return [f"머지 대기 PR: {it.get('repo')}#{it.get('number')}", str(it.get("title") or "")]
-        return [f"{it.get('label')} {it.get('title')}"]
-
     def frame(self, width: int, rows: int, now: float) -> List[str]:
-        lines = self._finn_lines(width, now)
+        if self.board is None:
+            lines, self.row_threads = ["Finn 차례", "상태판 기록 없음"], []
+        else:
+            lines, self.row_threads = render_panel(self.board, width, rows, now)
+        if self.message:
+            lines = lines[:rows - 1] + [""] * (rows - 1 - len(lines)) + [self.message]
         # 화면 줄이 모두 지나는 한 곳: 바깥 글의 신호를 거른 뒤 신호는 0칸으로 세어 자른다
         lines = [clip_ansi(safe_term(l), width) for l in lines[:rows]]
         return lines + [""] * (rows - len(lines))
@@ -2739,7 +2668,7 @@ def _parser() -> argparse.ArgumentParser:
     tr = sub.add_parser("track", help="트랙 칸을 띄운다")
     bd = sub.add_parser("board", help="상태판")
     sub.add_parser("bar", help="탭 줄 오른쪽 한 줄(board.json만 읽는다)")
-    sub.add_parser("view", help="보는 칸: Finn 차례(읽기 전용)")
+    sub.add_parser("view", help="오른쪽 칸: 내 일과 지난 일(읽기 전용, 숫자 키로 스레드 열기)")
     for sp in (up, tr, bd):
         sp.add_argument("--session")
     for sp in (up, tr):
