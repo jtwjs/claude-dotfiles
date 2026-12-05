@@ -36,7 +36,8 @@
       "step": 5,
       "name": "cleanup-scan",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 c9559fd"
     },
     {
       "step": 6,
