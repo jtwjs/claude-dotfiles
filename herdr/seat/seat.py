@@ -941,6 +941,39 @@ def inbox_project(project_text, message_lines, question_lines, pull_lines) -> Tu
     return project, threads, bad_m + bad_q + bad_p
 
 
+track_short = _short_track  # 트랙 이름 → 짧은 이름(레포 이름 앞머리를 뗀 것). 스레드 잇기 · 칸 그리기가 같이 쓴다
+
+
+def link_threads(projects: List[dict], tracks: List[dict]) -> Dict[str, str]:
+    """Inbox 스레드 id → 트랙 이름. 트랙 하나 = 스레드 하나(ADR-003).
+    같은 레포 프로젝트(root == 트랙 repo, 끝 / 뗌)의 트랙만 후보로, 스레드마다 ① 이름 앞머리 「<짧은 이름> · 」
+    ② PR 머리 브랜치 == 트랙 브랜치 ③ 첨부 경로가 트랙 worktree 안 순으로 보고, 단계마다 tracks 순서의 첫 트랙."""
+    def bare(p) -> str:
+        return str(p).rstrip("/") if isinstance(p, str) else ""
+
+    rules = (
+        lambda th, t: str(th.get("name") or "").startswith(f"{t.get('short')} · "),
+        lambda th, t: t.get("branch") is not None
+        and any(isinstance(p, dict) and p.get("head") == t.get("branch") for p in th.get("pulls") or []),
+        lambda th, t: bool(bare(t.get("worktree")))
+        and any(isinstance(x, str) and (x == bare(t.get("worktree")) or x.startswith(bare(t.get("worktree")) + "/"))
+                for x in th.get("paths") or []),
+    )
+    out: Dict[str, str] = {}
+    for proj in projects or []:
+        info = proj.get("project") if isinstance(proj, dict) else None
+        if not isinstance(info, dict) or not bare(info.get("root")):
+            continue
+        cands = [t for t in tracks or [] if isinstance(t, dict) and bare(t.get("repo")) == bare(info.get("root"))]
+        for th in proj.get("threads") or []:
+            if not isinstance(th, dict):
+                continue
+            hit = next((t for rule in rules for t in cands if rule(th, t)), None)
+            if hit is not None:
+                out[str(th.get("id"))] = str(hit.get("track"))
+    return out
+
+
 # ---- 지휘 입력 줄 판정 (입출력 없음) ----
 
 _ESC_RE = re.compile(r"\x1b(?:\[([0-9;:?]*)([@-~])|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
