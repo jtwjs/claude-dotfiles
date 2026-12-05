@@ -49,9 +49,9 @@
     {
       "step": 7,
       "name": "board-loop-sidebar-cleanup",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 2e6496c"
+      "summary": "테스트 2e6496c · 구현 e8524ee — 칸 메타데이터(step · waiting) · 지울 worktree 깨우기 · 헛깨움 판정 · gh 실패를 모형에, 판정 둘 통과(전체 196개). 구현 전에도 통과 2개: 깨움 0 경계 지킴, gh 실패 표시(step 6이 이미 채움). 구현 선택: 다시 보고 30초 · TTL 60초 상수, 보고 실패면 그 칸 지난 값을 지워 다음 바퀴에 다시, cleanup 넣기 실패는 kind failed로 같은 이유 한 번만 쓰고 다음 바퀴에 다시, 미룸 한 번만은 (경로, 종류, 이유) 기준, 헛깨움 이벤트는 토큰 이어 읽기와 같이 모음, 깨운 집합은 켤 때 wake.jsonl에서 한 번. 알려진 한계: 지휘 대화 기록 이벤트를 메모리에 쌓고 바퀴마다 정렬(추정 문제없음, 미측정)"
     },
     {
       "step": 8,
