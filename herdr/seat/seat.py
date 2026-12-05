@@ -2052,7 +2052,7 @@ RSVG_TIMEOUT_S = 10
 RSVG_WIDTH = 1600
 RSVG_MISSING = "SVG를 그리려면 rsvg-convert가 필요하다: brew install librsvg"
 MMDC_TIMEOUT_S = 60  # mmdc는 브라우저를 띄워 그려서 rsvg보다 오래 걸린다(추정)
-MMDC_WIDTH = 1600
+MMDC_WIDTH = 1600  # --size(가로 최대). mermaid-cli 12.2.0에는 -w가 없다(종료 1, 2026-12-06 실측)
 MMDC_TERM_WAIT_S = 3  # SIGTERM 뒤 puppeteer가 브라우저를 끌 때까지 기다리는 시간
 MMDC_MISSING = "mermaid 그림을 보려면 mmdc가 필요하다: brew install mermaid-cli"
 MMDC_BUSY = "mermaid 그림 만드는 중"
@@ -2196,6 +2196,8 @@ class Viewer:
         self.message = ""
         self.doc_override: Optional[Tuple[str, str]] = None  # (트랙, 경로) 질문에서 Enter로 연 설계서
         self.doc_index = 0
+        self.doc_open = False  # 설계서 탭: False면 목록, True면 상세(본문)
+        self._summaries: Dict[str, Tuple[List[str], Tuple[str, int]]] = {}  # 경로 → (원문 줄, (제목, 그림 수))
         self.scroll = 0
         self._doc_cache: Dict[str, Tuple[float, List[str]]] = {}
         self._glow_cache: Dict[Tuple[str, int], List[str]] = {}  # (덩어리 sha256, 너비) → 줄(메모리에만)
@@ -2302,6 +2304,7 @@ class Viewer:
         if k == "tab":
             self.tab = "doc" if self.tab == "finn" else "finn"
             self.doc_override = None
+            self.doc_open = False
             self.scroll = 0
             return False
         if self.tab == "finn":
@@ -2326,11 +2329,23 @@ class Viewer:
                     prefixes = (self.board or {}).get("repo_prefixes") or []
                     self.doc_override = (_short_track(str(item.get("track") or ""), prefixes), path)
                     self.tab = "doc"
+                    self.doc_open = True
                     self.scroll = 0
             return False
-        # 설계서 탭
+        # 설계서 탭 — 목록
+        if not self.doc_open:
+            if k == "esc":
+                self.tab = "finn"
+            elif k in ("up", "down"):
+                n = len(self.track_docs())
+                self.doc_index = max(0, min(n - 1, self.doc_index + (1 if k == "down" else -1)))
+            elif k == "enter" and self.track_docs():
+                self.doc_open = True
+                self.scroll = 0
+            return False
+        # 설계서 탭 — 상세
         if k == "esc":
-            self.tab = "finn"
+            self.doc_open = False
             self.doc_override = None
             self.scroll = 0
         elif k in ("left", "right") and not self.doc_override:
@@ -2437,7 +2452,7 @@ class Viewer:
             tmps.append(png)
             # mmdc는 브라우저(puppeteer)를 새 프로세스 묶음으로 띄워 묶음째 SIGKILL해도 브라우저엔 닿지 않는다.
             # 시간 초과 · 끝내기면 SIGTERM으로 puppeteer가 브라우저를 끄게 하고, 그래도 남으면 SIGKILL한다
-            p = subprocess.Popen(["mmdc", "-i", mmd, "-o", png, "-w", str(MMDC_WIDTH)], stdin=subprocess.DEVNULL,
+            p = subprocess.Popen(["mmdc", "-i", mmd, "-o", png, "--size", str(MMDC_WIDTH)], stdin=subprocess.DEVNULL,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
             try:
                 code = p.wait(timeout=MMDC_TIMEOUT_S)
@@ -2647,24 +2662,65 @@ class Viewer:
             out.append(f"답: 지휘 채팅에 「{label} {rec}」")
         return out
 
-    def _doc_lines(self, width: int, rows: int) -> List[str]:
-        cur = self.current_doc()
-        title = f"  {cur[0]} {os.path.basename(cur[1])}" if cur else ""
-        lines = [" Finn 차례  [설계서]" + title]
-        if cur is None:
+    def _summary(self, path: str) -> Tuple[str, int]:
+        """목록 한 줄 재료: (제목, 그림 수). 제목은 울타리 밖 첫 `# ` 줄, 없으면 설계서 폴더 이름. glow는 부르지 않는다."""
+        folder = os.path.basename(os.path.dirname(path))
+        raw = self.doc_lines(path)
+        if raw is None:
+            return folder, 0
+        cached = self._summaries.get(path)
+        if cached and cached[0] is raw:
+            return cached[1]
+        title, fence = "", None
+        for line in raw:
+            m = _FENCE_RE.match(line)
+            if fence is None and m:
+                fence = m.group(1)[0] * 3
+            elif fence is not None:
+                if m and m.group(1).startswith(fence):
+                    fence = None
+            elif line.startswith("# ") and line[2:].strip():
+                title = line[2:].strip()
+                break
+        figs = sum(1 for kind, _ in split_doc("\n".join(raw)) if kind in ("image", "mermaid"))
+        out = (title or folder, figs)
+        self._summaries[path] = (raw, out)
+        return out
+
+    def _list_lines(self, width: int) -> List[str]:
+        lines = [self._head(" Finn 차례  [설계서]", "↑↓ 고르기 · Enter 열기", width)]
+        docs = self.track_docs()
+        if not docs:
             lines.append("열린 트랙 설계서 없음")
             return lines
+        self.doc_index = max(0, min(len(docs) - 1, self.doc_index))
+        for i, (track, path) in enumerate(docs):
+            title, figs = self._summary(path)
+            mark = "●" if i == self.doc_index else " "
+            lines.append(f"{mark} {track}  {title}" + (f"  그림 {figs}" if figs else ""))
+        return lines
+
+    def _doc_lines(self, width: int, rows: int) -> List[str]:
+        cur = self.current_doc()
+        left = " Finn 차례  [설계서]" + (f"  {cur[0]} {os.path.basename(cur[1])}" if cur else "")
+        if cur is None:
+            return [left, "열린 트랙 설계서 없음"]
         raw = self.doc_lines(cur[1])
         if raw is None:
-            lines.append("근거 설계서 없음")
-            return lines
+            return [left, "근거 설계서 없음"]
         body = self.render_doc(raw, width)
+        figs = f"그림 {len(self._image_rows)}개 · n/p로 이동" if self._image_rows else ""
         self.page = max(1, rows - 2)
         self.scroll = max(0, min(self.scroll, max(0, len(body) - (rows - 1))))
-        return lines + body[self.scroll:self.scroll + rows - 1]
+        return [self._head(left, figs, width)] + body[self.scroll:self.scroll + rows - 1]
 
     def frame(self, width: int, rows: int, now: float) -> List[str]:
-        lines = self._finn_lines(width, now) if self.tab == "finn" else self._doc_lines(width, rows)
+        if self.tab == "finn":
+            lines = self._finn_lines(width, now)
+        elif self.doc_open:
+            lines = self._doc_lines(width, rows)
+        else:
+            lines = self._list_lines(width)
         if self.message:
             lines = lines[:rows - 1] + [""] * (rows - 1 - len(lines)) + [self.message]
         # 화면 줄이 모두 지나는 한 곳: 바깥 글의 신호를 거른 뒤 신호는 0칸으로 세어 자른다

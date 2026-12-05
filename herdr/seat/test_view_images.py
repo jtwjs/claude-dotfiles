@@ -143,7 +143,7 @@ class ImageViewTest(GlowViewTest):
         self.board(tracks=[self.track(wt)])
         v = self.view(cols=cols, rows=rows)
         self.assertIsNotNone(v.wait_text("[Finn 차례]"), v.text())
-        v.send("tab")
+        v.send("tab", "enter")
         self.assertIsNotNone(v.wait_text("그림 1 · 구조 · Enter로 보기"), v.text())
         self.wt = wt
         return v

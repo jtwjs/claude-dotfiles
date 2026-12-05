@@ -22,6 +22,10 @@ except ImportError:  # 구현 전(RED)에는 테스트마다 실패로 보이게
 FAKE_MMDC = """#!{python}
 import json, os, shutil, sys
 a = sys.argv[1:]
+known = ("-i", "-o", "--size")  # mermaid-cli 12.2.0에 있는 옵션만(-w는 없어 진짜 mmdc가 종료 1이었다)
+if len(a) % 2 or any(a[i] not in known for i in range(0, len(a), 2)):
+    sys.stderr.write("error: unknown option\\n")
+    sys.exit(1)
 src, out = a[a.index("-i") + 1], a[a.index("-o") + 1]
 body = open(src, encoding="utf-8").read()
 with open(os.environ["FAKE_MMDC_LOG"], "a", encoding="utf-8") as f:
@@ -128,7 +132,7 @@ class MermaidViewTest(ImageViewTest):
         self.board(tracks=[self.track(wt)])
         v = self.view(cols=90, rows=30)
         self.assertIsNotNone(v.wait_text("[Finn 차례]"), v.text())
-        v.send("tab")
+        v.send("tab", "enter")
         self.assertIsNotNone(v.wait_text("뒤 글"), v.text())
         self.wt = wt
         return v
