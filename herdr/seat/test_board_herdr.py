@@ -56,7 +56,7 @@ class BoardTest(unittest.TestCase):
         return self.s.agent(f"{name}-{role}")["pane_id"]
 
     def conductor_pane(self) -> str:
-        return self.s.agent("conductor")["pane_id"]
+        return self.s.agent("conductor-seat")["pane_id"]
 
     def board_pane(self) -> str:
         cp = self.conductor_pane()
@@ -95,7 +95,7 @@ class Given_트랙이_없을_때(BoardTest):
         self.up(*LONG, *FAST)
         text = self.s.wait_for(lambda: (lambda t: t if "seat 상태판" in t else "")(self.board_text()), timeout=10)
         self.assertIn("seat 상태판", text)
-        self.assertIn("conductor", text)
+        self.assertIn("지휘 conductor-seat", text)
         self.assertIn("시간 초과 15분", text)
 
 
@@ -245,7 +245,7 @@ class Given_대화_기록이_있을_때(BoardTest):
         now = time.time()
         tsid = self.sid_of("alpha-verify")
         self.transcript(tsid).write_text(asst_line("msg_T", 48_900, now, tsid) + "\n", encoding="utf-8")
-        csid = self.sid_of("conductor")
+        csid = self.sid_of("conductor-seat")
         mid = local_midnight(now)
         self.transcript(csid).write_text("\n".join([asst_line("msg_Y", 500_000, mid - 10, csid),
                                                     asst_line("msg_D", 412_000, max(mid, now - 5), csid)]) + "\n",
