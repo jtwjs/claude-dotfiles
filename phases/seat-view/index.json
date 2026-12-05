@@ -1,0 +1,21 @@
+{
+  "project": "claude-dotfiles",
+  "phase": "seat-view",
+  "docs": "docs/seat-view-2026-12-05",
+  "after": [],
+  "steps": [
+    { "step": 1, "name": "question-file", "status": "pending", "tdd": true },
+    { "step": 2, "name": "board-render", "status": "pending", "tdd": true },
+    { "step": 3, "name": "board-rules", "status": "pending", "tdd": true },
+    { "step": 4, "name": "seat-up-layout", "status": "pending", "tdd": true },
+    { "step": 5, "name": "cleanup-scan", "status": "pending", "tdd": true },
+    { "step": 6, "name": "board-loop-questions", "status": "pending", "tdd": true },
+    { "step": 7, "name": "board-loop-sidebar-cleanup", "status": "pending", "tdd": true },
+    { "step": 8, "name": "herdr-config", "status": "pending", "tdd": true },
+    { "step": 9, "name": "herdr-skill-sync", "status": "pending", "tdd": true },
+    { "step": 10, "name": "measure-viewer-tools", "status": "pending", "tdd": false, "kind": "measure" },
+    { "step": 11, "name": "viewer-app", "status": "pending", "tdd": true },
+    { "step": 12, "name": "viewer-design-glow", "status": "pending", "tdd": true },
+    { "step": 13, "name": "viewer-images", "status": "pending", "tdd": true }
+  ]
+}
