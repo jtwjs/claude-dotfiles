@@ -583,40 +583,17 @@ def render_board(model: dict, width: int) -> str:
     head += [str(w) for w in model.get("warnings") or []]
     lines = _fold(head, width)
 
-    finn = model.get("finn") or []
-    gh = model.get("gh") or {}
-    gh_ok = gh.get("ok", True)
-
-    def finn_line(f: dict) -> str:
-        kind = f.get("kind")
-        if kind == "blocked":
-            return f" 승인 {f.get('name')}  {f.get('minutes', 0)}분"
-        if kind == "question":
-            mark = " ⛔" if f.get("blocks") else ""
-            return f" {f.get('label')}{mark} {_short_track(str(f.get('track') or ''), prefixes)}: {f.get('title')}"
-        return f" PR {f.get('repo')}#{f.get('number')} {f.get('title')}"
-
-    order = {"blocked": 1, "question": 2, "pr": 3}
-
-    def rank(f: dict) -> int:
-        if f.get("kind") == "question" and f.get("blocks"):
-            return 0
-        return order.get(f.get("kind"), 3)
-
-    items = sorted((f for f in finn if gh_ok or f.get("kind") != "pr"), key=rank)
-    rows = [finn_line(f) for f in items]
-    if not gh_ok:
-        rows.append(f" PR gh 확인 실패 (마지막 {_hhmm(gh.get('last_ok'))})")
-    if items:
-        lines.append(f"Finn 차례 {len(items)}")
-    elif not gh_ok:
-        lines.append("Finn 차례")
-    else:
-        lines.append("Finn 차례 없음")
-    lines += rows
-
     lines.append("트랙")
-    for t in model.get("tracks") or []:
+    tracks = [t for t in model.get("tracks") or [] if isinstance(t, dict)]
+    last_of = {str(t.get("track") or ""): i for i, t in enumerate(tracks)}  # 트랙 묶음의 마지막 줄 자리
+    waits: Dict[str, List[str]] = {}  # 트랙 → 기다림 사유(처음 나온 순, 한 번씩)
+    for t in tracks:
+        got = waits.setdefault(str(t.get("track") or ""), [])
+        blocked = t.get("blocked")
+        for r in blocked if isinstance(blocked, list) else []:
+            if str(r) not in got:
+                got.append(str(r))
+    for i, t in enumerate(tracks):
         track = str(t.get("track") or "")
         name = _short_track(track, prefixes)
         role = _ROLE_LABEL.get(t.get("role"))
@@ -628,6 +605,8 @@ def render_board(model: dict, width: int) -> str:
             phase = " ".join(parts[:2] + ["답 대기"]) if len(parts) >= 2 and "/" in parts[1] else "답 대기"
         mark = _TRACK_MARK.get(t.get("state"), "?")
         lines.append(f" {mark} {name} {phase} {t.get('minutes', 0)}분")
+        if last_of[track] == i:
+            lines += [f"   ⏸ {r}" for r in waits[track]]
 
     cleanup = model.get("cleanup")
     if cleanup is None:
