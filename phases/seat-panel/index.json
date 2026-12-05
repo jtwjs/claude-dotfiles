@@ -35,15 +35,16 @@
     {
       "step": 5,
       "name": "thread-link",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 ff0a319"
+      "summary": "테스트 ff0a319 · 구현 9650092 · 트랙과 Inbox 스레드 잇기(이름 앞머리 → PR 머리 브랜치 → 첨부 경로)"
     },
     {
       "step": 6,
       "name": "board-left",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 34df56b"
     },
     {
       "step": 7,
