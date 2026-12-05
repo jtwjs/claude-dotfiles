@@ -1,4 +1,4 @@
-"""Step 4 — `seat up` · `seat track` 통합 테스트 (AC-4 · AC-5 · AC-6 · AC-12 · AC-14 · AC-15).
+"""Step 4 · 10 — `seat up` · `seat track` 통합 테스트 (AC-4 · AC-5 · AC-6 · AC-12 · AC-14 · AC-15 · AC-30).
 
 테스트마다 이름 붙인 헤드리스 herdr 세션을 새로 띄우고 가짜 claude를 쓴다(test_support).
 herdr · cc가 없으면 건너뛴다. 파이썬 3.9에서도 돈다.
@@ -48,23 +48,42 @@ class SessionTest(unittest.TestCase):
 
 
 class Given_빈_세션에서_up(SessionTest):
-    def test_up은_탭_셋과_지휘_탭_칸_둘을_만든다(self):
+    def test_up은_지휘와_뒤_탭만_만든다(self):
         self.up()
         self.assertEqual([w["label"] for w in self.s.workspaces()], ["seat"])
-        self.assertEqual(sorted(t["label"] for t in self.s.tabs()), sorted(["지휘", "트랙", "뒤"]))
+        self.assertEqual([t["label"] for t in self.s.tabs()], ["지휘", "뒤"], "트랙 탭은 트랙을 열 때 생긴다")
         command_panes = self.s.panes_in("지휘")
-        self.assertEqual(len(command_panes), 2)
+        self.assertEqual(len(command_panes), 3)
         conductor = self.s.agent("conductor-seat")
         self.assertIsNotNone(conductor)
         self.assertIn(conductor["pane_id"], [p["pane_id"] for p in command_panes])
 
-    def test_seat가_이미_있으면_up은_2다(self):
+    def test_seat_up은_지휘_탭에_칸_셋을_40_60_25_75로_만든다(self):
+        r = self.up()
+        conductor = self.s.agent("conductor-seat")["pane_id"]
+        layout = self.s.herdr("pane", "layout", "--pane", conductor)["result"]["layout"]
+        area = layout["area"]
+        rects = {p["pane_id"]: p["rect"] for p in layout["panes"]}
+        self.assertEqual(len(rects), 3, layout)
+        left = rects.pop(conductor)
+        (top_id, top), (bottom_id, bottom) = sorted(rects.items(), key=lambda kv: kv[1]["y"])
+        self.assertEqual((left["x"], left["height"]), (area["x"], area["height"]), layout)
+        self.assertLessEqual(abs(left["width"] - area["width"] * 0.4), 1, layout)
+        self.assertEqual(top["x"], bottom["x"])
+        self.assertGreater(top["x"], left["x"])
+        right_h = top["height"] + bottom["height"]
+        self.assertLessEqual(abs(top["height"] - right_h * 0.25), 1, layout)
+        self.assertEqual(r.stdout.strip().splitlines()[-1],
+                         f"seat 준비: 지휘 {conductor} · 상태판 {top_id} · 보는 칸 {bottom_id}")
+
+    def test_seat가_이미_있으면_칸을_더_만들지_않는다(self):
         self.up()
         before = len(self.s.panes())
         r = self.s.seat("up", "--cwd", str(self.s.work))
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertEqual(len(self.s.workspaces()), 1)
         self.assertEqual(len(self.s.panes()), before)
+        self.assertEqual(len(self.s.panes_in("지휘")), 3)
 
     def test_up은_장부에_지휘_시작_줄을_쓴다(self):
         self.up()
@@ -109,23 +128,56 @@ class Given_seat가_떠_있을_때_track(SessionTest):
         super().setUp()
         self.up()
 
-    def test_첫_트랙은_트랙_탭_칸을_하나_늘린다(self):
-        before = self.s.panes_in("트랙")
-        self.assertEqual(len(before), 1)
+    def labels(self) -> list:
+        return [t["label"] for t in self.s.tabs()]
+
+    def test_검증은_트랙_이름의_새_탭에_칸_하나로_뜬다(self):
+        back = len(self.s.panes_in("뒤"))
         r = self.track("a", "verify")
         self.assertEqual(r.returncode, 0, r.stderr)
-        after = self.s.panes_in("트랙")
-        self.assertEqual(len(after), 2)
+        self.assertEqual(self.labels(), ["지휘", "뒤", "a"])
+        panes = self.s.panes_in("a")
+        self.assertEqual(len(panes), 1, "새 탭의 첫 칸에 띄우고 더 나누지 않는다")
         agent = self.s.agent("a-verify")
         self.assertIsNotNone(agent)
-        self.assertEqual(agent["tab_id"], self.s.tab_id("트랙"))
-        self.assertNotEqual(agent["pane_id"], before[0]["pane_id"], "빈 셸 칸은 그대로 두고 새 칸에 띄운다")
+        self.assertEqual((agent["tab_id"], agent["pane_id"]), (self.s.tab_id("a"), panes[0]["pane_id"]))
+        self.assertEqual(len(self.s.panes_in("뒤")), back, "뒤 탭은 그대로")
 
-    def test_impl은_뒤_탭에_뜬다(self):
+    def test_구현은_같은_트랙_탭의_검증_칸_오른쪽_반에_뜬다(self):
+        self.assertEqual(self.track("a", "verify").returncode, 0)
+        back = len(self.s.panes_in("뒤"))
         r = self.track("a", "impl")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.s.agent("a-impl")["tab_id"], self.s.tab_id("뒤"))
-        self.assertEqual(len(self.s.panes_in("트랙")), 1)
+        self.assertEqual(self.labels(), ["지휘", "뒤", "a"], "구현은 탭을 더 만들지 않는다")
+        verify, impl = self.s.agent("a-verify"), self.s.agent("a-impl")
+        self.assertEqual((impl["tab_id"], verify["tab_id"]), (self.s.tab_id("a"), self.s.tab_id("a")))
+        layout = self.s.herdr("pane", "layout", "--pane", verify["pane_id"])["result"]["layout"]
+        area = layout["area"]
+        rects = {p["pane_id"]: p["rect"] for p in layout["panes"]}
+        self.assertEqual(len(rects), 2, layout)
+        v, i = rects[verify["pane_id"]], rects[impl["pane_id"]]
+        self.assertEqual(v["x"], area["x"], layout)
+        self.assertGreater(i["x"], v["x"], layout)
+        self.assertLessEqual(abs(i["width"] - area["width"] * 0.5), 1, layout)
+        self.assertEqual((v["height"], i["height"]), (area["height"], area["height"]), layout)
+        self.assertEqual(len(self.s.panes_in("뒤")), back, "뒤 탭은 그대로")
+
+    def test_검증_탭이_없으면_구현은_칸을_만들지_않고_2다(self):
+        before_panes, before_tabs = len(self.s.panes()), self.labels()
+        r = self.track("a", "impl")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("「a」 탭이 없다", r.stderr)
+        self.assertEqual((len(self.s.panes()), self.labels()), (before_panes, before_tabs))
+        self.assertIsNone(self.s.agent("a-impl"))
+
+    def test_트랙이_둘이면_탭이_둘이고_연_순서로_붙는다(self):
+        for name in ("b", "a"):
+            r = self.track(name, "verify")
+            self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.labels(), ["지휘", "뒤", "b", "a"])
+        self.assertEqual((len(self.s.panes_in("b")), len(self.s.panes_in("a"))), (1, 1))
+        self.assertEqual(self.s.agent("b-verify")["tab_id"], self.s.tab_id("b"))
+        self.assertEqual(self.s.agent("a-verify")["tab_id"], self.s.tab_id("a"))
 
     def test_형식에_안_맞는_이름은_칸을_만들지_않고_2다(self):
         before = len(self.s.panes())
@@ -143,10 +195,11 @@ class Given_seat가_떠_있을_때_track(SessionTest):
 
     def test_이미_있는_이름이면_2다(self):
         self.assertEqual(self.track("a", "verify").returncode, 0)
-        before = len(self.s.panes())
+        before, tabs = len(self.s.panes()), [t["label"] for t in self.s.tabs()]
         r = self.track("a", "verify")
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertEqual(len(self.s.panes()), before)
+        self.assertEqual([t["label"] for t in self.s.tabs()], tabs, "탭도 만들지 않는다")
 
     def test_track은_신뢰_값_한_칸만_쓰고_백업을_남긴다(self):
         original = self.s.claude_json.read_text(encoding="utf-8")

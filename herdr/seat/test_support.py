@@ -112,7 +112,7 @@ def parse_json(text: str):
 class HerdrSession:
     """이름 붙인 헤드리스 herdr 세션 하나. 테스트가 끝나면(실패해도) 멈추고 지운다."""
 
-    def __init__(self, test: unittest.TestCase, config_path=None):
+    def __init__(self, test: unittest.TestCase, config_path=None, extra_env=None):
         require_tools(test)
         self.name = f"seat-t{os.getpid()}-{next(_counter)}"
         self.tmp = Path(tempfile.mkdtemp(prefix="seat-test-")).resolve()
@@ -131,10 +131,15 @@ class HerdrSession:
             "SEAT_CLAUDE_JSON": str(self.claude_json),
             "SEAT_CLAUDE_PROJECTS": str(self.projects),
             "SEAT_NOTIFY_LOG": str(self.notify_log),
+            # 사용자 ~/.claude/conductor.json을 읽어 진짜 gh를 부르지 않게 늘 시험 폴더를 가리킨다(파일은 테스트가 만든다)
+            "SEAT_CONDUCTOR_CONF": str(self.tmp / "conductor.json"),
         }
+        self.conductor_conf = self.tmp / "conductor.json"
+        extra = dict(extra_env or {})
+        path_rest = extra.pop("PATH", os.environ.get("PATH", ""))
         server_env = clean_env(dict(self.seat_env, HERDR_CONFIG_PATH=str(config_path),
-                                    PATH=f"{fake_claude_dir()}:{os.environ.get('PATH', '')}",
-                                    FAKE_CLAUDE_LOG=str(self.fake_log)))
+                                    PATH=f"{fake_claude_dir()}:{path_rest}",
+                                    FAKE_CLAUDE_LOG=str(self.fake_log), **extra))
         self._server_log = open(self.tmp / "server.log", "wb")
         self.proc = subprocess.Popen([HERDR, "--session", self.name, "server"], cwd=str(self.work),
                                      env=server_env, stdin=subprocess.DEVNULL, stdout=self._server_log,
@@ -237,3 +242,100 @@ class HerdrSession:
         subprocess.run([HERDR, "session", "delete", self.name, "--json"], env=clean_env(), capture_output=True)
         self._server_log.close()
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+
+# ── 가짜 gh · 임시 git 레포 (step 5부터) ─────────────────────
+GIT = shutil.which("git")
+
+FAKE_GH_PY = r'''#!/usr/bin/env python3
+"""가짜 gh. 답은 $FAKE_GH_ROOT/<레포 폴더 이름>/open.json · merged/<브랜치의 /를 __로>.json (없으면 []).
+$FAKE_GH_ROOT/fail이 있으면 종료 1, garbage가 있으면 JSON 아닌 글. 부른 cwd · 인자는 calls.jsonl에 한 줄씩."""
+import json, os, sys
+from pathlib import Path
+root = Path(os.environ["FAKE_GH_ROOT"])
+args = sys.argv[1:]
+with open(root / "calls.jsonl", "a", encoding="utf-8") as f:
+    f.write(json.dumps({"cwd": os.getcwd(), "args": args}, ensure_ascii=False) + "\n")
+if (root / "fail").exists():
+    sys.stderr.write("gh: 인증 실패(가짜)\n")
+    sys.exit(1)
+if (root / "garbage").exists():
+    print("이건 JSON이 아니다")
+    sys.exit(0)
+repo = Path(os.getcwd()).name
+if args[:2] == ["pr", "list"] and "--head" in args:
+    p = root / repo / "merged" / (args[args.index("--head") + 1].replace("/", "__") + ".json")
+elif args[:2] == ["pr", "list"]:
+    p = root / repo / "open.json"
+else:
+    sys.stderr.write("가짜 gh가 모르는 인자\n")
+    sys.exit(2)
+print(p.read_text(encoding="utf-8") if p.exists() else "[]")
+'''
+
+GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t",
+           "GIT_COMMITTER_EMAIL": "t@example.invalid", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+
+
+class FakeGh:
+    """가짜 gh 폴더 하나. bin을 PATH 앞에 두고 FAKE_GH_ROOT를 root로 준다."""
+
+    def __init__(self, base: Path):
+        self.root = base / "gh-root"
+        self.bin = base / "gh-bin"
+        self.root.mkdir()
+        self.bin.mkdir()
+        exe = self.bin / "gh"
+        exe.write_text(FAKE_GH_PY, encoding="utf-8")
+        exe.chmod(0o755)
+
+    def env(self, path_rest=None) -> dict:
+        rest = os.environ.get("PATH", "") if path_rest is None else path_rest
+        return {"PATH": f"{self.bin}:{rest}", "FAKE_GH_ROOT": str(self.root)}
+
+    def answer_open(self, repo: str, prs: list) -> None:
+        (self.root / repo).mkdir(exist_ok=True)
+        (self.root / repo / "open.json").write_text(json.dumps(prs, ensure_ascii=False), encoding="utf-8")
+
+    def answer_merged(self, repo: str, branch: str, prs: list) -> None:
+        d = self.root / repo / "merged"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / (branch.replace("/", "__") + ".json")).write_text(json.dumps(prs), encoding="utf-8")
+
+    def set_mode(self, mode) -> None:
+        """None · "fail" · "garbage"."""
+        for m in ("fail", "garbage"):
+            p = self.root / m
+            if m == mode:
+                p.write_text("1")
+            elif p.exists():
+                p.unlink()
+
+    def calls(self) -> list:
+        p = self.root / "calls.jsonl"
+        return [json.loads(l) for l in p.read_text(encoding="utf-8").splitlines()] if p.exists() else []
+
+
+def git(cwd, *args) -> str:
+    r = subprocess.run([GIT, *args], cwd=str(cwd), env={**os.environ, **GIT_ENV}, capture_output=True,
+                       text=True, timeout=30)
+    if r.returncode != 0:
+        raise AssertionError(f"git {' '.join(args)} 실패: {r.stderr}")
+    return r.stdout.strip()
+
+
+def make_repo(parent: Path, name: str) -> Path:
+    """main 브랜치에 커밋 하나가 있는 레포."""
+    repo = parent / name
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "README.md").write_text("x\n")
+    git(repo, "add", "README.md")
+    git(repo, "commit", "-q", "-m", "init")
+    return repo
+
+
+def add_worktree(repo: Path, path: Path, branch: str) -> str:
+    """main HEAD에서 새 브랜치로 worktree를 더하고 그 HEAD sha를 돌려준다."""
+    git(repo, "worktree", "add", "-q", "-b", branch, str(path))
+    return git(path, "rev-parse", "HEAD")

@@ -24,6 +24,7 @@
 
 ```bash
 brew install jq oven-sh/bun/bun
+brew install --cask font-d2coding   # Ghostty 한글 글꼴(ghostty/config.ghostty)
 bun add -g ccstatusline@2.2.19
 curl -fsSL https://plannotator.ai/install.sh -o /tmp/pn-install.sh && bash /tmp/pn-install.sh --minimal --verify-attestation   # plannotator 바이너리만(훅·설정은 플러그인이 맡는다)
 git clone https://github.com/jtwjs/claude-dotfiles.git ~/orca/claude-dotfiles
