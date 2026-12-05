@@ -97,8 +97,10 @@ class Board:
 
     def tick(self, agents: list, now: float, tracks=None, waiting=None, restarts=None, track_of=None) -> Tick:
         """tracks: 알림 · 깨우기 대상 이름 집합. 빈 집합이면 아무도 대상이 아니고, None이면 지휘 밖 모든 칸이다.
-        waiting: 열린 질문이 있는 칸 이름 집합. 그 칸의 idle · done · unknown 구간은 시간 초과로 깨우지 않는다.
-        restarts: 칸 이름 → 그 트랙 질문이 닫힌 시각. 시간 초과는 구간 시작과 닫힌 시각 중 늦은 쪽부터 잰다.
+        waiting: 답 대기 칸 이름 집합(이어진 Inbox 스레드에 열린 질문 · blocked step). 그 칸의 idle · done · unknown
+        구간은 시간 초과로 깨우지 않는다.
+        restarts: 칸 이름 → 다시 잴 시각(스레드 질문이 닫힌 시각 · blocked가 풀린 바퀴). 시간 초과는 구간 시작과
+        이 시각 중 늦은 쪽부터 잰다.
         track_of: 칸 이름 → 트랙 이름. 같은 트랙의 다른 칸이 working이면 idle · done · unknown 칸은 깨우지 않고,
         그 칸이 그친 시각부터 다시 잰다(restarts와 같은 규칙). None이면 칸끼리 보지 않는다."""
         show_waiting = waiting is not None or restarts is not None  # 둘 다 None이면 줄 꼴도 지금 그대로
@@ -620,7 +622,7 @@ def render_board(model: dict, width: int) -> str:
 
 # ---- 상태판 판정 규칙 (입출력 없음) ----
 
-_WORK_RES = (re.compile(r"\bseat\.py\s+(ask|track)\b"), re.compile(r"\bherdr\s+pane\s+close\b"))
+_WORK_RES = (re.compile(r"\bseat\.py\s+track\b"), re.compile(r"\bherdr\s+pane\s+close\b"))
 
 
 def transcript_events(line: str) -> list:
@@ -1372,6 +1374,12 @@ class BoardLoop:
         self._gh_thread: Optional[threading.Thread] = None
         self._meta: Dict[str, Tuple[tuple, float]] = {}  # 칸 → (지난 보고 값, 보고 시각)
         self._cleanup_sig: Optional[tuple] = None  # (경로, 종류, 이유) 같은 이유가 이어지면 한 번만 쓴다
+        self._inbox_cache: dict = {}  # Inbox 폴더 → (네 파일 표식, 읽은 결과)
+        self._repo_of: Dict[str, Optional[str]] = {}  # worktree → 레포 경로(git 공통 폴더의 부모)
+        self._seen_q: set = set()  # 본 Stopped 질문 id
+        self._first_q = True  # 첫 바퀴는 이미 있던 질문으로 울리지 않는다
+        self._blocked_prev: set = set()  # 지난 바퀴 blocked step이 있던 트랙
+        self._unblocked_at: Dict[str, float] = {}  # 트랙 → blocked가 풀린 것을 본 바퀴 시각
         self.conductor = conductor
         self.timeout_min = timeout_min
         self.board = Board(conductor, timeout_s=timeout_min * 60)
@@ -1462,8 +1470,9 @@ class BoardLoop:
 
     def _bare_model(self, now: float, warnings: List[str]) -> dict:
         return {"at": now, "conductor": None, "wakes": {"today": 0, "idle": 0, "unknown": 0},
-                "output_today": None, "warnings": warnings, "repo_prefixes": [], "finn": [], "tracks": [],
-                "cleanup": None, "gh": {"ok": True, "last_ok": None}}
+                "output_today": None, "warnings": warnings, "repo_prefixes": [], "projects": [], "finn": [],
+                "tracks": [], "threads": [], "done_today": {"decisions": 0, "merges": 0},
+                "inbox": {"ok": False, "url": None}, "cleanup": None, "gh": {"ok": True, "last_ok": None}}
 
     @staticmethod
     def _phase(cwd) -> str:
@@ -1569,6 +1578,38 @@ class BoardLoop:
         except OSError as e:
             warnings.append(f"board.json 쓰기 실패({e.__class__.__name__})")
 
+    def _repo(self, cwd: str) -> Optional[str]:
+        """worktree → 레포 실제 경로(git 공통 폴더의 부모). worktree로 캐시하고 실패면 None."""
+        if cwd not in self._repo_of:
+            out = _run(["git", "--no-optional-locks", "-C", cwd, "rev-parse", "--path-format=absolute",
+                        "--git-common-dir"])
+            common = out.strip() if out else ""
+            self._repo_of[cwd] = os.path.realpath(os.path.dirname(common.rstrip("/"))) if common else None
+        return self._repo_of[cwd]
+
+    @staticmethod
+    def _branch(cwd: str) -> Optional[str]:
+        out = _run(["git", "--no-optional-locks", "-C", cwd, "branch", "--show-current"])
+        return out.strip() or None if out else None
+
+    @staticmethod
+    def _visible(inbox: dict, conf: Optional[dict]) -> List[Tuple[str, dict]]:
+        """보이는 Inbox 프로젝트: root가 지휘 설정 레포나 지휘 자리인 것. (보일 이름, 프로젝트) 목록."""
+        if conf is None:
+            return []
+        repos = list(conf.get("repos") or [])
+        out = []
+        for p in inbox.get("projects") or []:
+            root = (p.get("project") or {}).get("root")
+            if not isinstance(root, str) or not root:
+                continue
+            real = os.path.realpath(root)
+            if real in repos:
+                out.append((os.path.basename(real.rstrip("/")), p))
+            elif conf.get("seat") and real == conf["seat"]:
+                out.append(("지휘", p))
+        return out
+
     def _once(self, now: float, width: int) -> str:
         warnings: List[str] = []
         self._reap(warnings)
@@ -1585,11 +1626,69 @@ class BoardLoop:
             # 꼴이 다른 바퀴는 판정하지 않는다: tick 중간 예외로 구간 표시만 찍히고 알림이 빠지는 일을 막는다
             raise ValueError("agent list 꼴이 다르다")
         opened = open_tracks(ledger)
+        conf = conductor_conf()
+        prefixes = [os.path.basename(r.rstrip("/")) for r in (conf or {}).get("repos") or []]
+
+        # 트랙 정보: 칸 이름 → 단계, 트랙 → 레포 · 브랜치 · worktree(처음 본 칸의 것)
+        phase_of: Dict[str, dict] = {}
+        names_of: Dict[str, set] = {}
+        info_of: Dict[str, dict] = {}
+        for t in opened:
+            name, cwd = t.get("name"), t.get("cwd")
+            track = str(t.get("track") or name)
+            phase_of[name] = track_phase(cwd)
+            names_of.setdefault(track, set()).add(name)
+            if track not in info_of and isinstance(cwd, str):
+                info_of[track] = {"track": track, "short": _short_track(track, prefixes), "repo": self._repo(cwd),
+                                  "worktree": os.path.realpath(cwd), "branch": self._branch(cwd)}
+
+        inbox = inbox_load(_inbox_dir(), self._inbox_cache)
+        if not inbox["ok"]:
+            warnings.append("Inbox 없음")
+        elif inbox["bad"]:
+            warnings.append(f"Inbox {inbox['bad']}줄 못 읽음")
+        visible = self._visible(inbox, conf)
+        links = link_threads([p for _, p in visible], [i for i in info_of.values() if i["repo"]])
+
+        # 답 대기: 이어진 스레드에 열린 질문이 있거나 blocked step이 있는 트랙. 다시 재기: 닫힌 시각 · 풀린 바퀴
+        blocked_now = {track for track, names in names_of.items() if any(phase_of[n]["blocked"] for n in names)}
+        for track in self._blocked_prev - blocked_now:
+            self._unblocked_at[track] = now
+        self._blocked_prev = blocked_now
+        waiting_tracks = set(blocked_now)
+        restart_of: Dict[str, float] = dict(self._unblocked_at)
+        thread_of: Dict[str, Tuple[float, str]] = {}  # 트랙 → (last_at, 스레드 id) 가장 늦은 이어진 스레드
+        for _, p in visible:
+            for th in p.get("threads") or []:
+                track = links.get(str(th.get("id")))
+                if track is None:
+                    continue
+                if th.get("open"):
+                    waiting_tracks.add(track)
+                if th.get("closed_at") is not None:
+                    restart_of[track] = max(restart_of.get(track, th["closed_at"]), th["closed_at"])
+                last = th.get("last_at") or 0
+                if track not in thread_of or last > thread_of[track][0]:
+                    thread_of[track] = (last, str(th.get("id")))
+        waiting = {n for track in waiting_tracks for n in names_of.get(track, set())}
+        restarts = {n: at for track, at in restart_of.items() for n in names_of.get(track, set())}
+
         tick = self.board.tick(agents, now, tracks={t.get("name") for t in opened},
-                               waiting=set(), restarts={},
+                               waiting=waiting, restarts=restarts,
                                track_of={t.get("name"): t.get("track") or t.get("name") for t in opened})
         for title, body in tick.notifications:
             self._notify(title, body, warnings)
+
+        # 「결정 대기」: 보이는 프로젝트의 사람 몫 Stopped 질문 중 처음 본 것. 첫 바퀴는 울리지 않는다
+        for pname, p in visible:
+            for th in p.get("threads") or []:
+                for oq in th.get("open") or []:
+                    if not oq.get("stopped") or oq.get("id") in self._seen_q:
+                        continue
+                    self._seen_q.add(oq.get("id"))
+                    if not self._first_q:
+                        self._notify("결정 대기", f"{pname} {th.get('name')}: {oq.get('prompt')}", warnings)
+        self._first_q = False
 
         records = list(tick.records)
         if tick.prompt_line:
@@ -1625,7 +1724,6 @@ class BoardLoop:
                     continue
                 _append_jsonl(self.ledger_path, rec)
 
-        conf = conductor_conf()
         self._gh_poll(conf, now)
         gh = self._gh or {}
         if not tick.prompt_line:  # timeout과 겹치면 timeout만 넣고 cleanup은 다음 바퀴에
@@ -1645,18 +1743,25 @@ class BoardLoop:
                 continue
             name = row["name"]
             start = latest.get(name) or {}
-            if row["status"] == "blocked":
-                finn.append({"kind": "blocked", "name": name, "minutes": row["minutes"]})
             cwd = start.get("cwd")
-            tp = track_phase(cwd)
+            track = str(start.get("track") or name)
+            repo = (info_of.get(track) or {}).get("repo")
+            project = os.path.basename(repo.rstrip("/")) if repo else None
+            thread = thread_of[track][1] if track in thread_of else None
+            if row["status"] == "blocked":
+                finn.append({"kind": "blocked", "name": name, "minutes": row["minutes"], "project": project,
+                             "thread": thread, "track": track})
+            tp = phase_of.get(name) or track_phase(cwd)
             phase = tp["text"]
             waiting_word = "승인 창" if row["status"] == "blocked" else ("답 대기" if row.get("waiting") else "")
             if row.get("pane_id"):
                 self._report_meta(row["pane_id"], sidebar_step(phase, row["minutes"]), waiting_word, now, warnings)
             tracks.append({
                 "name": name,
-                "track": start.get("track") or name,
+                "track": track,
                 "role": start.get("role"),
+                "project": project,
+                "thread": thread,
                 "state": row["status"],
                 "phase": phase,
                 "step": tp["step"],
@@ -1665,8 +1770,29 @@ class BoardLoop:
                 "minutes": row["minutes"],
                 "worktree": _tilde(cwd) if isinstance(cwd, str) else None,
             })
-        for pr in gh.get("prs") or []:
-            finn.append(dict(pr, kind="pr"))
+        # 스레드 · Finn 차례: 보이는 프로젝트에서 이어졌거나 사람 몫(열린 질문 · 설계서 · 열린 PR)이 있는 스레드
+        threads: List[dict] = []
+        decisions = 0
+        midnight = local_midnight(now)
+        for pname, p in visible:
+            for th in p.get("threads") or []:
+                tid = str(th.get("id"))
+                track = links.get(tid)
+                decisions += sum(1 for at in th.get("picked") or [] if at >= midnight)
+                open_prs = [pr for pr in th.get("pulls") or [] if pr.get("state") == "open"]
+                if track is None and not (th.get("open") or th.get("doc") or open_prs):
+                    continue
+                threads.append({"id": tid, "project": pname, "name": th.get("name"), "track": track,
+                                "last_at": th.get("last_at")})
+                where = {"project": pname, "thread": tid, "track": track}
+                for oq in th.get("open") or []:
+                    finn.append(dict(where, kind="question", prompt=oq.get("prompt"), since=oq.get("since"),
+                                     stopped=bool(oq.get("stopped"))))
+                doc = th.get("doc")
+                if doc:
+                    finn.append(dict(where, kind="doc", name=doc.get("name"), open=doc.get("open", 0)))
+                for pr in open_prs:
+                    finn.append(dict(where, kind="merge", ref=pr.get("ref"), title=pr.get("title")))
 
         conductor_start = next((r for r in reversed(starts)
                                 if r.get("role") == "conductor" and r.get("name") == self.conductor), None)
@@ -1684,9 +1810,13 @@ class BoardLoop:
             "wakes": wakes,
             "output_today": today,
             "warnings": warnings,
-            "repo_prefixes": [os.path.basename(r.rstrip("/")) for r in (conf or {}).get("repos") or []],
+            "repo_prefixes": prefixes,
+            "projects": prefixes,
             "finn": finn,
             "tracks": tracks,
+            "threads": threads,
+            "done_today": {"decisions": decisions, "merges": 0},
+            "inbox": {"ok": inbox["ok"], "url": inbox["url"]},
             "cleanup": cleanup,
             "gh": {"ok": gh.get("ok", True), "last_ok": gh.get("last_ok")},
         }
@@ -1714,7 +1844,7 @@ SCAN_TIMEOUT_S = 10
 
 
 def conductor_conf() -> Optional[dict]:
-    """지휘 설정 → {"seat": 실제 경로, "repos": [실제 경로 …]}. 없거나 깨졌으면 None."""
+    """지휘 설정 → {"seat": 실제 경로, "repos": [실제 경로 …], "vault": 실제 경로 | None}. 없거나 깨졌으면 None."""
     path = os.environ.get("SEAT_CONDUCTOR_CONF") or os.path.expanduser("~/.claude/conductor.json")
     try:
         with open(path, encoding="utf-8") as f:
@@ -1728,8 +1858,11 @@ def conductor_conf() -> Optional[dict]:
         return os.path.realpath(os.path.expanduser(str(p)))
 
     seat_dir = data.get("seat")
+    brain = data.get("secondBrain")
+    vault = brain.get("path") if isinstance(brain, dict) else None
     return {"seat": real(seat_dir) if seat_dir else None,
-            "repos": [real(r) for r in data["repos"] if isinstance(r, str) and r]}
+            "repos": [real(r) for r in data["repos"] if isinstance(r, str) and r],
+            "vault": real(vault) if isinstance(vault, str) and vault else None}
 
 
 def _run(args: List[str], cwd: Optional[str] = None) -> Optional[str]:
