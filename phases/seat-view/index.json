@@ -29,7 +29,8 @@
       "step": 4,
       "name": "seat-up-layout",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 a3b6257"
     },
     {
       "step": 5,
