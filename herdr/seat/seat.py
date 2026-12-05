@@ -656,6 +656,10 @@ def write_trust(folder: str) -> bool:
     return True
 
 
+# 지휘의 herdr 이름 = Claude 세션 이름(-n). 꺼진 옛 원격 세션 `conductor`와 겹치지 않게 고유하게 둔다
+CONDUCTOR = "conductor-seat"
+
+
 def cmd_up(h: Herdr, a) -> int:
     cwd = os.path.realpath(a.cwd)
     if _seat_workspace(h) is not None:
@@ -677,7 +681,7 @@ def cmd_up(h: Herdr, a) -> int:
     not_ready = False
     try:
         h("agent", "start", a.conductor, "--kind", "claude", "--pane", root_pane, "--",
-          "--session-id", sid, *a.claude_args)
+          "--session-id", sid, "-n", a.conductor, *a.claude_args)
     except HerdrError as e:
         if e.code != "agent_not_ready":
             raise
@@ -977,7 +981,7 @@ def _parser() -> argparse.ArgumentParser:
     for sp in (up, tr):
         sp.add_argument("--cwd", default=os.getcwd())
     for sp in (up, bd):
-        sp.add_argument("--conductor", default="conductor")
+        sp.add_argument("--conductor", default=CONDUCTOR)
         sp.add_argument("--timeout-min", type=float, default=15)
         sp.add_argument("--interval", type=float, default=2)
     tr.add_argument("track")
@@ -994,6 +998,9 @@ def main(argv) -> int:
         argv, claude_args = argv[:i], argv[i + 1:]
     a = _parser().parse_args(argv)
     a.claude_args = claude_args
+    if a.cmd == "up" and any(x in ("-n", "--name") or x.startswith("--name=") for x in claude_args):
+        _warn("claude 세션 이름은 herdr 이름과 같게 seat가 준다. -n 대신 --conductor로 정한다")
+        return 2
     if a.cmd == "track":
         if a.role not in ROLE_TAB:
             _warn(f"--role은 verify · impl 중 하나다: {a.role!r}")
