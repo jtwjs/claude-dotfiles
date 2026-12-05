@@ -209,17 +209,17 @@ class Given_상태가_바뀔_때(SeatTest):
 class Given_두_트랙이_같이_넘을_때(SeatTest):
     def test_같은_때_두_트랙이_시간_초과면_한_줄에_이름순으로_넣는다(self):
         b = seat.Board(timeout_s=60)
-        b.tick([cond("idle"), ag("b-impl", "idle"), ag("a-verify", "blocked")], B)
-        t = b.tick([cond("idle"), ag("b-impl", "idle"), ag("a-verify", "blocked")], B + 60)
-        self.assertEqual(t.prompt_line, "[seat] timeout a-verify=blocked/1m b-impl=idle/1m")
+        b.tick([cond("idle"), ag("b-impl", "idle"), ag("a-verify", "done")], B)
+        t = b.tick([cond("idle"), ag("b-impl", "idle"), ag("a-verify", "done")], B + 60)
+        self.assertEqual(t.prompt_line, "[seat] timeout a-verify=done/1m b-impl=idle/1m")
         self.assertEqual(titles(t), ["시간 초과", "시간 초과"])
 
 
 class Given_그_밖(SeatTest):
     def test_깨우는_줄은_머리말과_이름_상태_분_꼴이다(self):
-        line = seat.wake_line([("b-impl", "idle", 22), ("a-verify", "blocked", 16)])
-        self.assertEqual(line, "[seat] timeout a-verify=blocked/16m b-impl=idle/22m")
-        self.assertEqual(seat.TIMEOUT_STATES, ("idle", "done", "blocked", "unknown"))
+        line = seat.wake_line([("b-impl", "idle", 22), ("a-verify", "done", 16)])
+        self.assertEqual(line, "[seat] timeout a-verify=done/16m b-impl=idle/22m")
+        self.assertEqual(seat.TIMEOUT_STATES, ("idle", "done", "unknown"))  # blocked는 seat-fix step 1에서 뺐다
         self.assertEqual(seat.READY_STATES, ("idle", "done"))
 
     def test_지휘는_트랙_줄과_알림에서_빠진다(self):

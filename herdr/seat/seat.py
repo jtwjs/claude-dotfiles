@@ -28,7 +28,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 STATES = ("idle", "working", "blocked", "done", "unknown")
-TIMEOUT_STATES = ("idle", "done", "blocked", "unknown")
+TIMEOUT_STATES = ("idle", "done", "unknown")  # blocked는 지휘가 못 푼다: 승인 대기 알림만(seat-fix step 1)
 READY_STATES = ("idle", "done")  # 지휘가 「쉼」
 
 
@@ -82,6 +82,7 @@ class Board:
         self._pending: Dict[str, float] = {}  # 미룬 깨우기: 키 → 그 구간 시작 시각
         self._last_written: Optional[tuple] = None  # (kind, 이름 묶음, reason)
         self._prompt_entries: List[dict] = []  # 직전 tick의 prompt_line 항목
+        self._sibling: Dict[str, Tuple[bool, Optional[float]]] = {}  # 키 → (같은 트랙 다른 칸이 working, 그친 시각)
 
     def _entries(self, keys, now: float) -> List[dict]:
         out = []
@@ -97,10 +98,12 @@ class Board:
         self._last_written = sig
         return [_record(now, kind, entries, reason)]
 
-    def tick(self, agents: list, now: float, tracks=None, waiting=None, restarts=None) -> Tick:
+    def tick(self, agents: list, now: float, tracks=None, waiting=None, restarts=None, track_of=None) -> Tick:
         """tracks: 알림 · 깨우기 대상 이름 집합. 빈 집합이면 아무도 대상이 아니고, None이면 지휘 밖 모든 칸이다.
         waiting: 열린 질문이 있는 칸 이름 집합. 그 칸의 idle · done · unknown 구간은 시간 초과로 깨우지 않는다.
-        restarts: 칸 이름 → 그 트랙 질문이 닫힌 시각. 시간 초과는 구간 시작과 닫힌 시각 중 늦은 쪽부터 잰다."""
+        restarts: 칸 이름 → 그 트랙 질문이 닫힌 시각. 시간 초과는 구간 시작과 닫힌 시각 중 늦은 쪽부터 잰다.
+        track_of: 칸 이름 → 트랙 이름. 같은 트랙의 다른 칸이 working이면 idle · done · unknown 칸은 깨우지 않고,
+        그 칸이 그친 시각부터 다시 잰다(restarts와 같은 규칙). None이면 칸끼리 보지 않는다."""
         show_waiting = waiting is not None or restarts is not None  # 둘 다 None이면 줄 꼴도 지금 그대로
         waiting = waiting or set()
         restarts = restarts or {}
@@ -108,6 +111,19 @@ class Board:
         self._prompt_entries = []
         conductor_status = None
         seen = set()
+        track_of = track_of or {}
+        # 트랙 → 이 바퀴 working인 칸 키. working이 timeout_s를 넘은 칸은 멈췄을 수 있어 세지 않는다:
+        # 기다리는 칸은 그때부터 다시 재서, working에 걸린 트랙도 timeout_s 두 배에는 깨운다
+        busy: Dict[str, set] = {}
+        for agent in agents:
+            k = _key(agent)
+            tr = track_of.get(k)
+            if tr is None or agent.get("name") == self.conductor or _status(agent) != "working":
+                continue
+            prev = self._segments.get(k)
+            started = prev.start if prev is not None and prev.status == "working" else now
+            if now - started < self.timeout_s:
+                busy.setdefault(tr, set()).add(k)
 
         for agent in agents:
             if agent.get("name") == self.conductor:
@@ -127,11 +143,19 @@ class Board:
                 t.notifications.append(("승인 대기", f"{key} 승인 창에서 기다림"))
             is_waiting = key in waiting
             restart = restarts.get(key)
+            tr = track_of.get(key)
+            sib_busy = tr is not None and bool(busy.get(tr, set()) - {key})
+            was_busy, free_at = self._sibling.get(key, (False, None))
+            if was_busy and not sib_busy:
+                free_at = now
+            self._sibling[key] = (sib_busy, free_at)
+            if free_at is not None and status in ("idle", "done", "unknown"):  # 기다리는 칸만 다시 잰다
+                restart = free_at if restart is None else max(restart, free_at)
             if seg.timed_out and restart is not None and seg.timed_out_at is not None and restart > seg.timed_out_at:
                 seg.timed_out = False  # 답이 시간 초과 뒤에 왔으면 답 시각부터 다시 잰다
                 seg.timed_out_at = None
             since = max(seg.start, restart) if restart is not None else seg.start
-            hold = is_waiting and status in ("idle", "done", "unknown")
+            hold = (is_waiting or sib_busy) and status in ("idle", "done", "unknown")
             if hold:
                 self._pending.pop(key, None)
             if watched and not hold and not seg.timed_out and now - since >= self.timeout_s:
@@ -142,7 +166,7 @@ class Board:
                     t.notifications.append(("시간 초과", f"{key} {status} {minutes}분째"))
                     self._pending[key] = seg.start
                 else:
-                    t.records.append(_record(now, "logged", self._entries([key], now), "working"))
+                    t.records.append(_record(now, "logged", self._entries([key], now), status))
             row = {
                 "name": agent.get("name"),
                 "pane_id": agent.get("pane_id"),
@@ -157,6 +181,7 @@ class Board:
         for key in list(self._segments):
             if key not in seen:
                 del self._segments[key]
+                self._sibling.pop(key, None)
         for key, start in list(self._pending.items()):
             seg = self._segments.get(key)
             if seg is None or seg.start != start:
@@ -740,6 +765,14 @@ def parse_worktrees(porcelain: str) -> list:
         elif key == "locked":
             cur["locked"] = True
     return out
+
+
+def head_branch(local: str, upstream_ref: Optional[str]) -> str:
+    """머지된 PR을 찾을 브랜치 이름. upstream이 refs/remotes/<원격>/<이름>이면 <이름>, 아니면 로컬 이름."""
+    parts = (upstream_ref or "").split("/", 3)
+    if len(parts) == 4 and parts[0] == "refs" and parts[1] == "remotes" and parts[3]:
+        return parts[3]
+    return local
 
 
 def cleanup_candidates(worktrees: list, merged: dict, dirty: set, seat_dir: str,
@@ -1465,7 +1498,8 @@ class BoardLoop:
         opened = open_tracks(ledger)
         open_qs, waiting, restarts = self._questions(opened, warnings)
         tick = self.board.tick(agents, now, tracks={t.get("name") for t in opened},
-                               waiting=waiting, restarts=restarts)
+                               waiting=waiting, restarts=restarts,
+                               track_of={t.get("name"): t.get("track") or t.get("name") for t in opened})
         for title, body in tick.notifications:
             self._notify(title, body, warnings)
         alerts, self._seen = new_alerts(self._seen, open_qs, first=self._first)
@@ -1677,13 +1711,22 @@ def gh_scan(conf: dict, prev: Optional[dict], now: float) -> dict:
             worktrees = parse_worktrees(porcelain)
             for w in worktrees:
                 w["path"] = os.path.realpath(w["path"])
+            upstream: Dict[str, str] = {}
+            refs = _run(["git", "-C", repo, "for-each-ref", "--format=%(refname:lstrip=2)%09%(upstream)", "refs/heads"])
+            for line in (refs or "").splitlines():
+                local, _, up = line.partition("\t")
+                upstream[local] = up
+            main_branch = next((w["branch"] for w in worktrees if w["main"]), None)
             merged: Dict[str, str] = {}
             dirty = set()
             unfinished = set()
             for w in worktrees:
                 if w["main"] or not w["branch"]:
                     continue
-                got = _gh_json(["pr", "list", "--head", w["branch"], "--state", "merged",
+                head = head_branch(w["branch"], upstream.get(w["branch"]))
+                if head == main_branch:  # branch.autoSetupMerge면 origin/main에서 딴 브랜치의 upstream이 main이다
+                    head = w["branch"]
+                got = _gh_json(["pr", "list", "--head", head, "--state", "merged",
                                 "--json", "number,headRefOid,mergedAt", "--limit", "1"], repo)
                 if got and isinstance(got[0], dict) and got[0].get("headRefOid"):
                     merged[w["branch"]] = got[0]["headRefOid"]

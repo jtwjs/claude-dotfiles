@@ -268,5 +268,59 @@ class 검사_수_읽기(TmpCase):
             self.assertEqual(seat.verify_count(self.conf), (1, limit), value)
 
 
+class upstream_이름_고르기(unittest.TestCase):
+    """seat-fix step 2 — head_branch(입출력 없음)."""
+
+    def test_원격_추적_upstream이면_원격_쪽_이름이고_아니면_로컬_이름이다(self):
+        cases = [
+            ("local-x", "refs/remotes/origin/f/remote-x", "f/remote-x"),
+            ("local-x", "refs/remotes/upstream/main", "main"),
+            ("local-x", "", "local-x"),
+            ("local-x", None, "local-x"),
+            ("local-x", "refs/heads/main", "local-x"),
+            ("local-x", "refs/remotes/origin", "local-x"),
+        ]
+        for local, up, want in cases:
+            self.assertEqual(seat.head_branch(local, up), want, (local, up))
+
+
+class upstream_이름으로_찾기(TmpCase):
+    """seat-fix step 2 — gh_scan이 로컬 이름이 아니라 upstream 이름으로 머지된 PR을 찾는다."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo = make_repo(self.tmp, "demo")
+        git(self.repo, "remote", "add", "origin", "https://example.invalid/demo.git")
+        self.gh = FakeGh(self.tmp)
+        self.renamed = self.tmp / "demo-renamed"
+        self.plain = self.tmp / "demo-plain"
+        head_r = add_worktree(self.repo, self.renamed, "local-x")
+        git(self.repo, "config", "branch.local-x.remote", "origin")
+        git(self.repo, "config", "branch.local-x.merge", "refs/heads/f/remote-x")
+        head_p = add_worktree(self.repo, self.plain, "f/plain")
+        self.based = self.tmp / "demo-based"
+        head_b = add_worktree(self.repo, self.based, "f/based")
+        git(self.repo, "config", "branch.f/based.remote", "origin")
+        git(self.repo, "config", "branch.f/based.merge", "refs/heads/main")  # branch.autoSetupMerge=true 꼴
+        self.gh.answer_merged("demo", "f/based", [{"number": 32, "headRefOid": head_b,
+                                                    "mergedAt": "2026-12-05T01:00:00Z"}])
+        self.gh.answer_merged("demo", "f/remote-x", [{"number": 30, "headRefOid": head_r,
+                                                       "mergedAt": "2026-12-05T01:00:00Z"}])
+        self.gh.answer_merged("demo", "f/plain", [{"number": 31, "headRefOid": head_p,
+                                                    "mergedAt": "2026-12-05T01:00:00Z"}])
+        self.gh.answer_open("demo", [])
+        self.env(self.gh.env())
+        self.conf = {"seat": real(self.tmp / "seat"), "repos": [real(self.repo)]}
+
+    def test_원격_이름이_다른_worktree도_upstream_이름으로_찾아_후보가_된다(self):
+        r = seat.gh_scan(self.conf, None, NOW)
+        self.assertIs(r["ok"], True)
+        self.assertEqual(sorted(real(c["path"]) for c in r["candidates"]),
+                         sorted([real(self.renamed), real(self.plain), real(self.based)]))
+        heads_asked = [c["args"][c["args"].index("--head") + 1] for c in self.gh.calls() if "--head" in c["args"]]
+        self.assertEqual(sorted(heads_asked), ["f/based", "f/plain", "f/remote-x"],
+                         "upstream이 주 worktree 브랜치(main)면 로컬 이름으로 묻는다")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,31 @@
+{
+  "project": "claude-dotfiles",
+  "phase": "seat-fix",
+  "docs": "",
+  "after": [
+    "seat-view"
+  ],
+  "steps": [
+    {
+      "step": 1,
+      "name": "quiet-timeout",
+      "status": "completed",
+      "tdd": true,
+      "summary": "blocked는 시간 초과 깨움에서 빼고 logged만, 같은 트랙 다른 칸이 working이면 기다리는 칸을 깨우지 않고 그친 시각부터 다시 잼. RED 9개 확인 뒤 통과, step 판정 통과(234개)"
+    },
+    {
+      "step": 2,
+      "name": "upstream-head",
+      "status": "completed",
+      "tdd": true,
+      "summary": "gh pr list --head에 upstream 이름(refs/remotes/<원격>/<이름>의 <이름>)을 넘기고 없으면 로컬 이름. 레포마다 for-each-ref 한 번. RED 2개 확인 뒤 통과"
+    },
+    {
+      "step": 3,
+      "name": "rules-and-timing",
+      "status": "completed",
+      "tdd": false,
+      "summary": "규칙 두 줄 넣음. 파일별 시간: herdr 통합 4개가 101.5 · 97.9 · 83.4 · 56.1초(합 338.9초), 나머지 17개 합 85초 남짓"
+    }
+  ]
+}
