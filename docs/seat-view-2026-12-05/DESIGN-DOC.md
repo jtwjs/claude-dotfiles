@@ -1,6 +1,8 @@
 # 지휘 탭 보는 자리(seat-view) 설계 문서
 
-> 상태: 최종본 후보 5판 (2026-12-05). 정할 것 0. 4판: 사용자 답(지휘 전달)으로 1 · 2-2 · 2-3 · 4 · 5 · 6 · 7 · 8번을 정했다. 5판: 2-1 글 서식이 glow로 정해져, glow를 부르는 법(너비 · 테마 · 그림 자리에서 끊기 · 화면과 섞기)을 「트랙이 정한 것」에 적었다. 최종본 승인(관문 1) 전에는 구현 파일을 고치지 않는다.
+> 상태: 최종본 (f53f501, 2026-12-05 사용자 승인 · 관문 1 통과). 승인 뒤 바꾼 것: 「트랙이 정한 것」 항목마다 주제 이름을 붙이고(뜻은 그대로), 아주 자세히 3칸을 채웠다.
+>
+> 5판까지: 정할 것 0. 4판: 사용자 답(지휘 전달)으로 1 · 2-2 · 2-3 · 4 · 5 · 6 · 7 · 8번을 정했다. 5판: 2-1 글 서식이 glow로 정해져, glow를 부르는 법(너비 · 테마 · 그림 자리에서 끊기 · 화면과 섞기)을 「트랙이 정한 것」에 적었다. 최종본 승인(관문 1) 전에는 구현 파일을 고치지 않는다.
 >
 > 이력: 쓴 쪽 검증 세션. 1판(1cc6d03) 초안 · 2판(292055c) 질문 창고를 「우리 질문 파일」로 바꾸고 1 · 3번 합침, 2번에 그림 합침, 7번에서 Inbox 뺌 · 3판(2cf16e6) 사용자 말(「꼭 머메이드일 필요는 없다」)로 그림을 「설계서에 건 그림 파일 그리기」로 넓힘 · 4판 · 5판 위와 같다
 
@@ -213,27 +215,27 @@ F2 설계서 그리기 (seat-view)
 
 트랙이 정한 것 (ADR-026, 4줄)
 
-- 코어 트랙으로 간다
+- `core-track` 코어 트랙으로 간다
   - 결정: 디자인 트랙(레포 캔버스 시안)을 쓰지 않고, 설계서에 터미널 화면 그림을 둔다
   - 대안: 디자인 트랙 3스킬
   - 고른 이유: 터미널 칸 화면이라 웹 캔버스 시안이 실제 모양(글자 너비 · 칸 크기)을 담지 못한다
   - 감수한 대가: 화면 평가 루프가 없다. 머지 뒤 사람이 실제 화면을 본다(「사람이 볼 것」)
-- 상태판이 모으는 곳이다 (위 표 board-collector)
+- `board-collector` 상태판이 모으는 곳이다 (위 표)
   - 결정: 바깥 조회와 판정은 상태판 한 곳, 결과는 `board.json`
   - 대안: 보는 칸 · 탭 줄 명령이 각자 조회
   - 고른 이유: Finn 차례 수가 상태판 · 탭 줄 · 보는 칸에서 같다
   - 감수한 대가: 상태판이 멈추면 보는 칸 · 탭 줄도 낡는다. 그래서 `board.json`에 쓴 시각을 넣고, 낡았으면 「상태판 n분 전」을 보인다
-- herdr 스킬 레포 사본을 두지 않는다
+- `herdr-skill-generated` herdr 스킬 레포 사본을 두지 않는다 (위 표)
   - 결정: `sync.sh` import가 `herdr --skill`로 만들고, export는 `herdr` 스킬을 건너뛴다(`MY_SKILL_SKIP`에 더함)
   - 대안: 레포에 사본을 두고 같이 받기
   - 고른 이유: 정본은 설치된 herdr다. 사본은 herdr 업데이트 때 낡는다
   - 감수한 대가: herdr가 없는 맥에는 스킬이 없다. 레포에서 스킬 글을 리뷰할 수 없다
-- 「push 안 한 커밋 0」 판정
+- `merged-head-check` 「push 안 한 커밋 0」 판정
   - 결정: worktree HEAD가 머지된 PR의 마지막 커밋(`headRefOid`)과 같으면 push 안 한 커밋 0으로 본다
   - 대안: `@{u}..HEAD` 커밋 수 · 원격 어디에도 없는 커밋 수
   - 고른 이유: 스쿼시 머지 뒤 원격 브랜치가 지워지면 앞의 두 방법은 늘 「안 올린 커밋 있음」이나 오류가 된다
   - 감수한 대가: PR을 머지한 뒤 같은 브랜치에 커밋을 더 했으면 후보가 아니다. 이것은 안전한 쪽 실패다
-- 보는 칸은 그림 파일을 그리기만 한다 (지휘가 판단을 물은 방향, 이 레포 안의 몫)
+- `viewer-draws-files` 보는 칸은 그림 파일을 그리기만 한다 (지휘가 판단을 물은 방향, 이 레포 안의 몫)
   - 결정: 보는 칸은 설계서에 마크다운 이미지(`![설명](경로)`)로 건 PNG · SVG 파일만 그린다. 그림을 만드는 일(mermaid 바꾸기 · plannotator diagram · 손으로 쓴 SVG)은 설계서를 쓰는 세션 몫이다
   - 대안: 보는 칸이 mermaid를 그 자리에서 바꾼다
   - 고른 이유: 무거운 변환기가 보는 칸 실행에서 빠진다. 그림이 PR에 파일로 들어가 리뷰 · GitHub 화면에서도 보인다. mermaid가 아닌 그림도 같은 길로 보인다(사용자 말)
@@ -242,24 +244,24 @@ F2 설계서 그리기 (seat-view)
   - 설계서 작성 절차와 틀은 하네스 `skills/sdd/references/design.md` 「설계서 틀」에 있다. 「그림은 원본과 그림 파일을 설계서 옆에 커밋하고 `![](…)`로 건다」는 그 틀에 한 줄을 더하는 일이다
   - 출력 문체의 「보는 곳 표」(레포 문서 = mermaid)도 같이 닿는다. 이 파일은 이 레포 `claude/output-styles/`에 있지만, 고치는 길은 `~/.claude`에서 고쳐 내보내기라 이 트랙 범위 밖이다
   - 그래서 「6. 목표와 비목표」 비목표에 후속 후보로 적는다. 이 트랙은 그림 파일이 있으면 그리고, 없는 mermaid 블록은 코드로 보인다
-- rsvg-convert가 없는 맥의 SVG
+- `svg-missing-notice` rsvg-convert가 없는 맥의 SVG
   - 결정: 그림 자리에 「SVG를 그리려면 rsvg-convert가 필요하다: brew install librsvg」 한 줄을 보인다. SVG 원문(XML)은 보이지 않는다. README 받기 안내에 같은 한 줄을 둔다. `sync.sh`는 깔지 않는다
   - 대안: SVG 원문을 코드로 보이기 · `sync.sh`가 brew로 깔기
   - 고른 이유: SVG 원문은 사람이 읽을 수 없는 글이다. `sync.sh`가 패키지 10개를 말없이 까는 것은 지금 받기 규칙(실행되는 설정만 [y/N]으로 묻는다)과 맞지 않는다
   - 감수한 대가: 새 맥에서 사람이 한 번 깔아야 SVG가 보인다
-- 보는 칸 화면은 curses를 쓰지 않고 직접 그린다
+- `viewer-direct-screen` 보는 칸 화면은 curses를 쓰지 않고 직접 그린다
   - 결정: 표준 라이브러리 `termios` · `tty`로 키를 한 글자씩 받고, 대체 화면(`ESC [?1049h`)에 줄을 직접 써서 그린다. 줄 너비는 ANSI 신호를 뺀 글자로 센다(지금 `display_width`)
   - 대안: curses
   - 고른 이유: curses는 `addstr`에 들어온 ANSI 신호를 해석하지 않고 글자로 찍는다. glow 출력(ANSI 색)을 쓰려면 SGR(색 · 굵기 신호)을 curses 색 쌍으로 다시 옮겨야 한다. Kitty 그래픽 신호도 curses가 모르는 출력이라 화면 기록과 어긋난다. 직접 그리면 glow 출력과 Kitty 신호를 그대로 보낸다
   - 감수한 대가: 화면 갱신 · 크기 바뀜(`SIGWINCH`) · 키 해석(화살표 신호)을 우리가 짠다. 매번 보이는 줄 전체를 다시 쓰니 깜빡일 수 있다(미측정)
-- glow를 부르는 법 (지휘가 「추정」으로 둔 셋)
+- `glow-invocation` glow를 부르는 법 (지휘가 「추정」으로 둔 셋)
   - 너비 · 테마: `glow -s dark -w <칸 너비> -`로 부르고 글을 stdin으로 준다. 테마는 `dark`로 고정한다. `auto`는 배경을 읽어 고르는데 herdr 칸 안에서 맞게 읽는지 모르고, 흰 배경 화면은 사용자가 버렸다(터미널 브라우저 시험). 칸 너비는 보는 칸 너비에서 2칸을 뺀다. 표 · 긴 코드처럼 glow가 `-w`보다 넓게 낸 줄은 보는 칸이 ANSI를 지키며 잘라 `…`를 붙인다
   - 그림 자리에서 끊기: 설계서를 줄 단위로 읽어 코드 울타리(```` ``` ````) 밖에서 한 줄에 마크다운 이미지 하나만 있는 줄(`![설명](경로)`)을 그림 줄로 본다. 그림 줄 사이 글 덩어리마다 glow를 한 번씩 부르고, 그림 줄 자리에는 「그림 n · 설명 · Enter로 보기」 한 줄을 끼운다. 문장 안 이미지 · 코드 울타리 안 이미지 줄은 끊지 않고 glow에 그대로 준다. mermaid 블록은 코드 울타리라 glow가 코드로 그린다(9번 질문 2-3)
   - 화면과 섞기: glow 출력을 줄로 나눠 그대로 화면 줄로 쓴다(위 「직접 그린다」). 줄 끝마다 `ESC [0m`으로 색을 끊어 다음 줄로 번지지 않게 한다
   - 캐시: glow 출력은 (글 덩어리 해시 · 너비)로 기억해 같은 설계서 · 같은 너비면 다시 부르지 않는다. 칸 너비가 바뀌면 다시 부른다
   - 색이 빠질 때: 파이프에서 `-s dark`로도 색이 빠지면 `CLICOLOR_FORCE=1`을 환경에 준다(추정). 그래도 빠지면 첫 step에서 멈추고 보고한다
   - 확신도: 옵션 이름은 문서로 봄(원문 안 엶). 파이프 색 · 칸 안 표 너비 · 덩어리마다 부르는 시간은 모름 → 보는 칸 첫 step에서 glow를 깔고(사람 승인 뒤) 잰다
-- phase 하나, PR 둘
+- `phase-two-prs` phase 하나, PR 둘
   - 결정: `phases/seat-view/` 하나에 step을 두고, 앞 단계 step(배치 · 질문 파일 · 상태판 · 사이드바 · 탭 줄 · worktree 찾기 · herdr 스킬)으로 PR 하나, 뒤 단계 step(보는 칸 · 그림)으로 PR 하나를 낸다. 앞 PR에서 보는 칸 자리는 빈 셸이다
   - 대안: PR 하나 · phase 둘
   - 고른 이유: 지시문 권고. 앞 단계만으로도 지휘 탭이 쓸모 있다. 질문 파일은 상태판의 Finn 차례가 읽어야 해서 앞 단계에 둔다
@@ -481,6 +483,96 @@ F2 설계서 그리기 (seat-view)
 
 ### 10. 상세 설계
 
+> 세 장(PRD · ARCHITECTURE · ADR-002)을 쓴 뒤 그 내용을 실제 이름으로 다시 적었다. 여기서 새로 정한 것은 없다(트랙 몫은 ARCHITECTURE 「ADR 문턱을 못 넘은 기술 결정」).
+
+질문 파일 줄 (`~/.local/state/herdr-seat/questions.jsonl`)
+
+```json
+{"type": "ask", "label": "F3", "at": "2026-12-05T07:10:00Z", "track": "claude-dotfiles-seat-view", "repo": "claude-dotfiles", "title": "설계서 그리기", "question": "…", "options": [{"key": "A", "text": "…", "effect": "…"}, {"key": "B", "text": "…"}], "recommend": "A", "reason": "…", "doc": "~/…/DESIGN-DOC.md", "blocks": true}
+{"type": "answer", "label": "F3", "at": "2026-12-05T07:30:00Z", "choice": "A", "reason": "", "by": "AI 추천 수용"}
+{"type": "withdraw", "label": "F4", "at": "2026-12-05T07:31:00Z", "reason": "트랙이 스스로 정함"}
+```
+
+질문 명령 (지휘만 부른다)
+
+| 명령 | 하는 일 | 실패 |
+|---|---|---|
+| `seat.py ask --track T --repo R --title … --question … --option A 글 [생기는 일] --option B 글 --recommend A --reason … [--doc 경로] [--blocks]` | 형식 검사 → 이름표 매김 → ask 줄 → 이름표를 stdout | 빈 제목 · 선택지 1개 이하 · 추천이 선택지에 없음 · 키 겹침 → 종료 2, 쓰지 않음 |
+| `seat.py answer F3 A [--reason …] [--by 사용자\|AI 추천 수용]` | answer 줄 | 모르는 이름표 · 닫힌 질문 · 없는 키 → 종료 1, 쓰지 않음 |
+| `seat.py withdraw F3 [--reason …]` | withdraw 줄 | 모르는 이름표 · 닫힌 질문 → 종료 1 |
+| `seat.py label F3` | 그 질문(트랙 · 설계서 경로 · 선택지 · 열림 여부)을 JSON으로 | 모르는 이름표 → 종료 1 |
+
+`board.json` (상태판이 바퀴마다 바꿔 씀)
+
+```json
+{"at": 1764918720.0, "conductor": {"name": "conductor-seat", "state": "idle"},
+ "wakes": {"today": 6, "idle": 2, "unknown": 0}, "output_today": 182000,
+ "finn": [{"kind": "blocked", "name": "claude-dotfiles-seat-view-impl", "minutes": 4},
+          {"kind": "question", "label": "F2", "track": "claude-dotfiles-seat-view", "title": "설계서 그리기", "blocks": true},
+          {"kind": "pr", "repo": "claude-harness", "number": 186, "title": "정리 줄"}],
+ "tracks": [{"name": "claude-dotfiles-seat-view-verify", "state": "idle", "step": "3/5", "step_name": "답 대기", "minutes": 12, "worktree": "~/…"}],
+ "cleanup": {"worktrees": [{"repo": "claude-harness", "path": "~/…"}], "verify": [1, 2]},
+ "gh": {"ok": true, "last_ok": 1764918600.0}, "warnings": []}
+```
+
+상태판 한 바퀴 순서 (2초)
+
+1. 장부 → `agent list` (지금 그대로)
+2. 질문 파일 읽기 → 열린 질문 · 닫힌 시각 · 처음 본 이름표
+3. 시간 초과 판정: 열린 질문 트랙은 빼고, 닫힌 트랙은 구간 시작을 닫힌 시각으로 당긴다
+4. 처음 본 이름표 중 `blocks`인 것 → OS 알림 + 소리 (첫 바퀴는 울리지 않고 본 것으로만)
+5. 5분이 지났으면 gh · git: 열린 PR, worktree 목록 · 상태 · 머지된 PR 머리 → 지울 후보
+6. 검사 수: `ps` 목록에서 레포 verify 명령 수, 상한 `CLAUDE_VERIFY_MAX`(기본 2)
+7. 단계: 장부 `cwd`의 `phases/*/index.json`
+8. 헛깨움: 지휘 대화 기록을 이어 읽어 오늘 넣은 timeout 줄마다 판정
+9. 깨우는 줄: timeout이 있으면 그것, 없으면 새 지울 후보의 cleanup 한 줄. 지휘 쉼 · 입력 줄 빔일 때만 넣고, 아니면 미룸
+10. 칸 메타데이터 보고(바뀌었거나 30초 지남) → `board.json` 바꿔 쓰기 → 상태판 그리기
+
+보는 칸 (`seat.py view`)
+
+- 화면: 원시 모드 · 대체 화면 · 커서 숨김. 1초마다 `board.json` · 질문 파일 수정 시각을 보고 바뀌었으면 다시 그린다. `SIGWINCH`면 다시 그린다
+- 「Finn 차례」 탭: 트랙을 멈추는 질문 → 다른 질문 → 승인 → PR 순. 고른 항목 아래에 선택지 · 추천(← 추천) · 이유 · 「답: 지휘 채팅에 「F2 A」」
+- 「설계서」 탭: 그림 줄로 나눈 글 덩어리를 glow로, 그림 줄은 「그림 n · 설명 · Enter로 보기」. n p로 그림 줄을 옮기고 Enter면 칸 전체에 그 그림
+- 그림: 경로를 worktree 루트(`git rev-parse --show-toplevel`) 안으로 풀어 본다 → PNG는 그대로, SVG는 `rsvg-convert -w 1600 -o <상태 폴더>/img/<해시>.png` → Kitty 신호 4096바이트씩 → 아무 키나 `a=d` 뒤 글 화면
+
+`sync.sh` (받기 단계 끝, 표시 줄 `# >>> herdr-skill` · `# <<< herdr-skill` 사이)
+
+```bash
+herdr_skill() {
+  command -v herdr >/dev/null 2>&1 || { echo "ℹ️  herdr가 없어 herdr 스킬을 건너뛴다"; return 0; }
+  local out; out=$(herdr --skill 2>/dev/null) || out=""
+  case "$out" in
+    ---*) mkdir -p "$C/skills/herdr" && printf '%s\n' "$out" > "$C/skills/herdr/SKILL.md" ;;
+    *) echo "⚠️  herdr --skill 출력이 이상해 herdr 스킬을 그대로 둔다" ;;
+  esac
+}
+```
+
+herdr 설정 (`herdr/config.toml`에 더함)
+
+```toml
+[ui]
+status_indicators = "symbols"
+tab_bar_right = [{ type = "command", command = "python3 ~/.config/herdr/seat/seat.py bar", interval_seconds = 5, timeout_seconds = 2 }]
+
+[ui.sidebar.agents]
+rows = [["state_icon", "agent", "$step"], ["$waiting"]]
+```
+
 ### 11. 공통 관심사
 
+- 보안: 질문 파일 · `board.json` · 그림 캐시는 레포 밖 상태 폴더라 커밋되지 않는다. 보는 칸은 설계서가 있는 worktree 밖 파일을 열지 않는다(그림 경로 판정). 바깥 명령에는 인자 목록으로만 넘긴다. 공개 레포 문서 · 코드에는 홈 절대 경로를 쓰지 않는다
+- 개인정보: 지휘 대화 기록에서는 `tool_use` 이름 · Bash 명령 · 응답 끝 · 토큰만 읽는다. 대화 글은 읽지 않고 어디에도 옮기지 않는다
+- 운영: 상태판이 멈추면 `board.json` 시각으로 「상태판 n분 전」이 보이고, 사이드바 값은 1분 뒤 사라진다. gh 실패는 「gh 확인 실패」 + 마지막 성공 시각. 질문 파일 못 읽는 줄은 머리 줄에 개수
+- 비용: gh 1시간 (레포 4 + worktree 수) × 12회[가정]. 탭 줄 명령 5초마다 파일 하나 읽기. glow · rsvg-convert는 캐시해 같은 입력이면 다시 안 부른다. 시간은 미측정(보는 칸 · 그림 step에서 잰다)
+- 비기능 수치: 「우리 칸」 그대로(상태판 2초 · 키 반응 0.2초 가정 · 탭 줄 0.1초 가정)
+
 ### 12. 배포와 롤백
+
+1. 앞 단계 PR(배치 · 질문 파일 · 상태판 · 사이드바 · 탭 줄 · worktree 찾기 · herdr 스킬)을 지휘가 머지한다
+2. 사용자가 이 맥에서 `./sync.sh` → 받기 단계가 `config.toml` · `seat.py` diff를 보이고 [y/N] → 백업 뒤 복사 → herdr 스킬 만들기
+3. 사용자가 herdr 설정을 다시 읽히고(`herdr server reload-config` 또는 서버 재시작), 상태판 칸을 다시 띄운다. 칸 비율은 다음 `seat up`부터
+4. 지휘가 질문을 `seat.py ask`로 쓰기 시작한다(지휘 자리 문서 · 지휘 스킬 줄은 지휘 몫)
+5. 뒤 단계 PR(보는 칸 · 그림)을 머지한다 → 사용자가 원하면 `brew install glow` · `brew install librsvg` → `./sync.sh` → 다음 `seat up`부터 보는 칸
+
+- 롤백: `~/.claude/backups/dotfiles-<시각>/`의 옛 `config.toml` · `seat.py`를 제자리로 복사하거나, 되돌린 커밋을 머지하고 `./sync.sh`. 상태 폴더의 질문 파일 · `board.json` · 그림 캐시는 옛 코드가 읽지 않아 남아도 된다. herdr 스킬은 `~/.claude/skills/herdr/`를 지운다
