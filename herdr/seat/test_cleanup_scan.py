@@ -67,6 +67,20 @@ class 지휘_설정_읽기(TmpCase):
         self.assertEqual(got["repos"], [real(home / "r1")])
 
 
+    def test_지휘_설정의_볼트_경로를_읽는다(self):
+        """seat-panel step 7: secondBrain.path → vault(물결표를 풀고 실제 경로). 없으면 None."""
+        home = self.tmp / "home"
+        (home / "wiki").mkdir(parents=True)
+        conf = self.tmp / "conductor.json"
+        self.env({"SEAT_CONDUCTOR_CONF": str(conf), "HOME": str(home)})
+        conf.write_text(json.dumps({"seat": "~", "repos": [], "secondBrain": {"path": "~/wiki"}}), encoding="utf-8")
+        self.assertEqual(seat.conductor_conf()["vault"], real(home / "wiki"))
+        for brain in ({}, {"path": 3}, "x"):
+            conf.write_text(json.dumps({"seat": "~", "repos": [], "secondBrain": brain}), encoding="utf-8")
+            self.assertIsNone(seat.conductor_conf()["vault"], brain)
+        conf.write_text(json.dumps({"seat": "~", "repos": []}), encoding="utf-8")
+        self.assertIsNone(seat.conductor_conf()["vault"])
+
 class 머지된_worktree_찾기(TmpCase):
     """gh_scan — worktree 다섯: ok(후보) · dirty(추적 안 된 파일) · moved(머지 뒤 커밋) · locked · open(머지 PR 없음)."""
 
