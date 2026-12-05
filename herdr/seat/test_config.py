@@ -52,12 +52,18 @@ class Given_레포의_herdr_설정(unittest.TestCase):
 
 
 class Given_레포의_Ghostty_설정(unittest.TestCase):
-    def test_ghostty_설정에_지금_글꼴_두_줄이_그대로_있다(self):
+    def test_ghostty_설정은_정한_글꼴과_스타일_키만_가진다(self):
+        """글꼴 두 줄(12-04) + 한글 D2Coding · 다크 테마 · 여백 · 제목 표시줄 · PC별 파일(2026-12-05 사용자 결정)."""
         lines = [l.strip() for l in GHOSTTY_CONFIG.read_text(encoding="utf-8").splitlines()]
-        self.assertIn('font-family = "MesloLGS NF"', lines)
-        self.assertIn("font-size = 13", lines)
+        fonts = [l for l in lines if l.startswith("font-family")]
+        self.assertEqual(fonts, ['font-family = "MesloLGS NF"', 'font-family = "D2Coding"'], "앞 글꼴에 없는 글자를 뒤 글꼴이 채운다")
+        for line in ("font-size = 13", "theme = Catppuccin Mocha", "macos-titlebar-style = hidden",
+                     "config-file = ?local.ghostty"):
+            self.assertIn(line, lines)
         keys = [l.split("=", 1)[0].strip() for l in lines if l and not l.startswith("#")]
-        self.assertEqual(sorted(keys), ["font-family", "font-size"], "키 바인딩 등 다른 설정은 더하지 않는다")
+        self.assertEqual(sorted(keys), sorted(["font-family", "font-family", "font-size", "theme", "window-padding-x",
+                                               "window-padding-balance", "macos-titlebar-style", "config-file"]),
+                         "키 바인딩 등 정하지 않은 설정은 더하지 않는다")
 
 
 class Given_두_설정_파일(unittest.TestCase):

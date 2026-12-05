@@ -7,3 +7,12 @@ font-family = "MesloLGS NF"
 # 한글은 D2Coding으로 (앞 글꼴에 없는 글자를 뒤 글꼴이 채운다)
 font-family = "D2Coding"
 font-size = 13
+# 색 테마: 다크 하나만 (밝은 모드로 바뀌어도 흰 배경이 되지 않게)
+theme = Catppuccin Mocha
+# 창 안쪽 여백
+window-padding-x = 8
+window-padding-balance = true
+# 제목 표시줄을 숨겨 세로 한 줄을 더 쓴다 (탭은 herdr가 그린다)
+macos-titlebar-style = hidden
+# PC마다 다른 설정 (파일이 없어도 에러 없음)
+config-file = ?local.ghostty
