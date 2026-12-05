@@ -1,0 +1,31 @@
+{
+  "project": "claude-dotfiles",
+  "phase": "seat-list",
+  "docs": "",
+  "after": [
+    "seat-mmd"
+  ],
+  "steps": [
+    {
+      "step": 1,
+      "name": "doc-list",
+      "status": "pending",
+      "tdd": true,
+      "summary": ""
+    },
+    {
+      "step": 2,
+      "name": "readme-browser",
+      "status": "pending",
+      "tdd": false,
+      "summary": "README 빠른 시작 mermaid-cli 줄 아래에 chrome-headless-shell 설치 줄"
+    },
+    {
+      "step": 3,
+      "name": "real-env",
+      "status": "pending",
+      "tdd": false,
+      "summary": "진짜 설계서 둘 이상으로 목록 → Enter → 상세 → Esc를 화면 출력으로 본다"
+    }
+  ]
+}

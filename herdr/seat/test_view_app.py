@@ -147,8 +147,8 @@ class Given_상태가_바뀐_뒤(ViewTest):
         v = self.view()
         self.assertIsNotNone(v.wait_text("[Finn 차례]"), v.text())
         self.assertNotIn("[설계서]", self.header(v))
-        v.send("tab")
-        self.assertIsNotNone(v.wait_text("[설계서]"), v.text())
+        v.send("tab", "enter")
+        self.assertIsNotNone(v.wait_text("알파 본문 줄"), v.text())
         head = self.header(v)
         self.assertNotIn("[Finn 차례]", head)
         self.assertIn("Finn 차례", head)
@@ -172,7 +172,7 @@ class Given_상태가_바뀐_뒤(ViewTest):
         self.assertIn("[설계서]", self.header(v))
         self.assertIn("DESIGN-DOC.md", self.header(v))
         self.assertNotIn("다른 본문 줄", v.text())
-        v.send("esc")
+        v.send("esc", "esc")
         self.assertIsNotNone(v.wait_for(lambda t: "[Finn 차례]" in t.splitlines()[0]), v.text())
 
     def test_새로_들어온_질문에_새_표시가_있다(self):
