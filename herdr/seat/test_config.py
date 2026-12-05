@@ -87,7 +87,8 @@ class Given_레포의_herdr_설정(unittest.TestCase):
 
     def test_사이드바_rows에_step과_waiting이_있다(self):
         line = next((l for l in table_lines(HERDR_CONFIG, "ui.sidebar.agents") if l.startswith("rows")), "")
-        self.assertEqual(re.sub(r"\s+", "", line), 'rows=[["state_icon","agent","$step"],["$waiting"]]', line)
+        # 단계는 둘째 줄: 첫 줄에 이름과 같이 두면 기본 폭 26칸에서 잘린다(앞 PR 사람 확인, step 16)
+        self.assertEqual(re.sub(r"\s+", "", line), 'rows=[["state_icon","agent"],["$step"],["$waiting"]]', line)
 
     def test_탭_줄_오른쪽에_seat_bar_command_항목이_있다(self):
         line = next((l for l in table_lines(HERDR_CONFIG, "ui") if l.startswith("tab_bar_right")), "")
