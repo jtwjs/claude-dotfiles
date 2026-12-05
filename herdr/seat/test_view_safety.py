@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import os
+import re
 import signal
 import struct
 import sys
@@ -71,6 +72,53 @@ class 신호_거르기(unittest.TestCase):
         self.assertEqual(seat.safe_term("앞" + bad + "뒤"), "앞뒤")
         self.assertEqual(seat.safe_term(color + OSC52 + link), color + link)
 
+
+
+_ALLOWED = re.compile(r"\x1b\[[0-9;]*m|\x1b\]8;[\x20-\x3a\x3c-\x7e]*;[\x20-\x7e]*(?:\x07|\x1b\\)")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def left_controls(out: str) -> list:
+    """남겨도 되는 신호(SGR · 보이는 글자만 든 OSC 8)를 빼고 남은 제어 글자(C0 · DEL · C1)."""
+    return _CONTROL.findall(_ALLOWED.sub("", out))
+
+
+class 신호_거르기_2회차(unittest.TestCase):
+    """step 18 — 리뷰 2회차: 8비트 제어 글자 · 링크 칸 안 제어 글자 · 정규식 시간."""
+
+    def test_보통_글자와_라틴_글자는_그대로다(self):
+        for text in ("café · naïve ¡ ¿ ©", "한글 표 | 값 ✓ 😀", "\u00a0앞뒤"):
+            with self.subTest(text=text):
+                self.assertEqual(seat.safe_term(text), text)
+
+    def test_8비트_제어_글자는_지운다(self):
+        self.assertEqual(seat.safe_term("a\u009b2J\u009b10;5Hb"), "a2J10;5Hb")
+        self.assertEqual(seat.safe_term("a\u009d52;c;ZXZpbA==\u009cb"), "a52;c;ZXZpbA==b")
+        self.assertEqual(seat.safe_term("a\u0090q\u009c\u009fG\u009c\u0085b"), "aqGb")
+        self.assertEqual(seat.safe_term("x\u0080\u009fy"), "xy")
+
+    def test_링크_칸_안에_제어_글자가_있으면_링크로_남기지_않는다(self):
+        for bad in ("\x1b]8;;\u009c\u009d52;c;ZXZpbA==\x07x",
+                    "\x1b]8;;a\x18\u009d52;c;ZXZpbA==\x07x",
+                    "\x1b]8;;\r\n\x08\x05http://x\x07L",
+                    "\x1b]8;id=\u009b2J;http://x\x1b\\L"):
+            with self.subTest(bad=bad):
+                got = seat.safe_term(bad)
+                self.assertEqual(left_controls(got), [], repr(got))
+                self.assertNotIn("\x1b]52", got)
+        link = "\x1b]8;id=a:b;https://example.com/x?y=1\x1b\\링크\x1b]8;;\x1b\\"
+        self.assertEqual(seat.safe_term(link), link)
+
+    def test_끝맺지_않은_링크_머리에_세미콜론이_많아도_빨리_거른다(self):
+        import time as _t
+        for tail in ("", "\x1b", "x" * 10):
+            with self.subTest(tail=repr(tail)):
+                s = "\x1b]8;" + ";" * 50000 + tail
+                start = _t.perf_counter()
+                got = seat.safe_term(s)
+                took = _t.perf_counter() - start
+                self.assertLess(took, 0.2, f"{took:.3f}s")
+                self.assertEqual(left_controls(got), [], repr(got[:80]))
 
 class Given_바깥_글(GlowViewTest):
     def test_설계서에_든_클립보드_신호는_glow가_있든_없든_화면에_나가지_않는다(self):
