@@ -787,6 +787,160 @@ def verify_running(ps_rows: list, cmds: list) -> int:
     return sum(1 for pid in hits if not under_hit(pid))
 
 
+# ---- Inbox 자료 읽기 (입출력 없음) ----
+# plannotator Inbox 파일은 줄마다 {"v", "seq", "at", "kind", "id", "record"}. 같은 record.id면 seq가 가장 큰 줄이 지금 값.
+
+
+def inbox_question_state(record: dict, archived: bool) -> str:
+    """질문 상태(plannotator 규칙 순서 그대로). 사람 몫은 open · picked."""
+    def sent() -> bool:
+        rev = record.get("revision") or 0
+        return isinstance(rev, int) and rev > 0 and record.get("sent_revision") == rev
+
+    if record.get("superseded_by"):
+        return "superseded"
+    if record.get("answered_in_reply"):
+        return "answered_in_reply"
+    result = record.get("action_result")
+    is_action = record.get("kind") == "action"
+    if is_action and isinstance(result, dict) and result.get("by") == "agent":
+        return "closed"
+    if archived or record.get("set_aside"):
+        return "closed"
+    if is_action:
+        if not result:
+            return "open"
+        return "sent" if sent() else "picked"
+    if record.get("answer") is None:
+        return "open"
+    return "sent" if sent() else "picked"
+
+
+_INBOX_MINE = ("open", "picked")
+
+
+def _inbox_rows(lines) -> Tuple[Dict[str, List[dict]], int]:
+    """줄들 → (record.id → seq 순 줄 목록, 깨진 줄 수). 깨진 줄: JSON 아님 · dict 아님 · record · record.id 없음."""
+    rows: Dict[str, List[dict]] = {}
+    bad = 0
+    for line in lines:
+        if not str(line).strip():
+            continue
+        try:
+            obj = json.loads(line)
+        except (ValueError, TypeError):
+            bad += 1
+            continue
+        rec = obj.get("record") if isinstance(obj, dict) else None
+        if not isinstance(rec, dict) or not rec.get("id"):
+            bad += 1
+            continue
+        seq = obj.get("seq")
+        obj["seq"] = seq if isinstance(seq, int) and not isinstance(seq, bool) else 0
+        rows.setdefault(str(rec["id"]), []).append(obj)
+    for v in rows.values():
+        v.sort(key=lambda o: o["seq"])
+    return rows, bad
+
+
+def inbox_project(project_text, message_lines, question_lines, pull_lines) -> Tuple[Optional[dict], List[dict], int]:
+    """Inbox 프로젝트 폴더 하나의 글 → (프로젝트 {name, root} 또는 None, 스레드 목록, 깨진 줄 수)."""
+    proj_rows, _ = _inbox_rows(str(project_text or "").splitlines())
+    project = None
+    if proj_rows:
+        rec = max((v[-1] for v in proj_rows.values()), key=lambda o: o["seq"])["record"]
+        project = {"name": rec.get("name"), "root": rec.get("root")}
+    msgs, bad_m = _inbox_rows(message_lines)
+    qs, bad_q = _inbox_rows(question_lines)
+    pulls, bad_p = _inbox_rows(pull_lines)
+
+    by_thread: Dict[str, List[str]] = {}
+    for mid, rows in msgs.items():
+        by_thread.setdefault(str(rows[-1]["record"].get("thread_id") or mid), []).append(mid)
+
+    archive: Dict[str, Tuple[int, Optional[float]]] = {}  # 스레드 → (보관 줄 seq, 보관 줄 시각)
+    for th in by_thread:
+        cur = None
+        prev = None
+        for o in msgs.get(th, []):
+            r = o["record"].get("resolved_at")
+            if prev is None and r is not None:
+                cur = (o["seq"], _utc_epoch(o.get("at")))
+            prev = r
+        if cur is not None and prev is not None:
+            archive[th] = cur
+
+    q_of: Dict[str, List[Tuple[str, str]]] = {}  # 메시지 → [(질문 id, 상태)]
+    q_info: Dict[str, dict] = {}
+    for qid, rows in qs.items():
+        rec = rows[-1]["record"]
+        mid = str(rec.get("message_id") or "")
+        if mid not in msgs:
+            continue
+        th = str(msgs[mid][-1]["record"].get("thread_id") or mid)
+        arch = archive.get(th)
+        archived = arch is not None and msgs[mid][0]["seq"] < arch[0]
+        state = inbox_question_state(rec, archived)
+        closed_at = None
+        if state not in _INBOX_MINE:
+            by_agent = rec.get("kind") == "action" and (rec.get("action_result") or {}).get("by") == "agent"
+            by_archive = archived and state == "closed" and not by_agent  # 보관으로 닫힘: 보관 줄 시각
+            closed_at = arch[1] if by_archive else _utc_epoch(rows[-1].get("at"))
+        q_info[qid] = {"thread": th, "rec": rec, "state": state, "since": _utc_epoch(rows[0].get("at")),
+                       "closed_at": closed_at}
+        q_of.setdefault(mid, []).append((qid, state))
+
+    threads: List[dict] = []
+    for th, mids in by_thread.items():
+        recs = [msgs[m][-1]["record"] for m in mids]
+        root = msgs[th][-1]["record"] if th in msgs else {}
+        mine = [(qid, i) for qid, i in q_info.items() if i["thread"] == th and i["state"] in _INBOX_MINE]
+        done = [i for i in q_info.values() if i["thread"] == th and i["state"] not in _INBOX_MINE]
+        opened = sorted(({"id": qid, "prompt": i["rec"].get("prompt"), "since": i["since"],
+                          "stopped": bool(i["rec"].get("stopped"))} for qid, i in mine),
+                        key=lambda o: (o["since"] is None, o["since"] or 0))
+        closed = [i["closed_at"] for i in done if i["closed_at"] is not None]
+        picked = [e for e in (_utc_epoch(i["rec"].get("picked_at")) for i in done) if e is not None]
+        created = {r.get("id"): _utc_epoch(r.get("created_at")) for r in recs}
+        people = [created[r.get("id")] for r in recs
+                  if (r.get("author") or {}).get("kind") == "person" and created[r.get("id")] is not None]
+        doc = None
+        best = None
+        for r in recs:
+            at = created[r.get("id")]
+            md = [a for a in r.get("attachments") or [] if isinstance(a, dict) and a.get("kind") == "markdown"]
+            if (r.get("author") or {}).get("kind") != "agent" or not md or at is None:
+                continue
+            if any(p > at for p in people):
+                continue
+            if best is None or at > best:
+                best = at
+                n = sum(1 for _, st in q_of.get(r.get("id"), []) if st in _INBOX_MINE)
+                doc = {"name": md[0].get("name"), "open": n}
+        paths: List[str] = []
+        for r in recs:
+            for a in r.get("attachments") or []:
+                p = a.get("path") if isinstance(a, dict) else None
+                if isinstance(p, str) and p not in paths:
+                    paths.append(p)
+        prs = [rows[-1]["record"] for rows in sorted(pulls.values(), key=lambda v: v[0]["seq"])
+               if rows[-1]["record"].get("thread_id") == th]
+        lasts = [e for e in created.values() if e is not None]
+        threads.append({
+            "id": th,
+            "name": str(root.get("thread_name") or root.get("subject") or ""),
+            "last_at": max(lasts) if lasts else None,
+            "open": opened,
+            "closed_at": max(closed) if closed else None,
+            "picked": picked,
+            "doc": doc,
+            "pulls": [{"ref": p.get("pull"), "title": p.get("title"), "state": p.get("state"), "head": p.get("head")}
+                      for p in prs],
+            "paths": paths,
+        })
+    return project, threads, bad_m + bad_q + bad_p
+
+
 # ---- 지휘 입력 줄 판정 (입출력 없음) ----
 
 _ESC_RE = re.compile(r"\x1b(?:\[([0-9;:?]*)([@-~])|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
@@ -1798,6 +1952,61 @@ def cmd_bar(a) -> int:
         model = None
     print(bar_text(model, time.time()))
     return 0
+
+
+# ---- Inbox 자료 읽기 (셸, 읽기만 한다) ----
+
+_INBOX_FILES = ("project.json", "messages.jsonl", "questions.jsonl", "pulls.jsonl")
+
+
+def _inbox_dir() -> str:
+    return os.environ.get("SEAT_INBOX_DIR") or os.path.expanduser("~/.plannotator/inbox")
+
+
+def _file_sig(path: str) -> Optional[Tuple[int, int]]:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
+
+
+def inbox_load(root: str, cache: dict) -> dict:
+    """Inbox 폴더 → {ok, url, projects: [{dir, project, threads}], bad}. 네 파일이 그대로인 폴더는 cache의 지난 결과를 쓴다.
+    inbox.json은 url만 꺼낸다(토큰 등 다른 칸은 돌려주지 않는다). 아무 파일도 쓰지 않는다."""
+    base = os.path.join(root, "projects")
+    try:
+        names = sorted(n for n in os.listdir(base) if os.path.isdir(os.path.join(base, n)))
+    except OSError:
+        return {"ok": False, "url": None, "projects": [], "bad": 0}
+    url = None
+    try:
+        with open(os.path.join(root, "inbox.json"), encoding="utf-8") as f:
+            info = json.load(f)
+        if isinstance(info, dict) and isinstance(info.get("url"), str):
+            url = info["url"]
+    except (OSError, ValueError):
+        pass
+    projects: List[dict] = []
+    bad = 0
+    for name in names:
+        d = os.path.join(base, name)
+        sig = tuple(_file_sig(os.path.join(d, f)) for f in _INBOX_FILES)
+        hit = cache.get(name)
+        if hit is None or hit[0] != sig:
+            try:
+                with open(os.path.join(d, "project.json"), encoding="utf-8", errors="replace") as f:
+                    ptext = f.read()
+            except OSError:
+                ptext = ""
+            got = inbox_project(ptext, *(_read_lines(os.path.join(d, f)) for f in _INBOX_FILES[1:]))
+            hit = cache[name] = (sig, got)
+        project, threads, n = hit[1]
+        projects.append({"dir": name, "project": project, "threads": threads})
+        bad += n
+    for gone in [k for k in cache if k not in names]:
+        del cache[gone]
+    return {"ok": True, "url": url, "projects": projects, "bad": bad}
 
 
 # ---- 보는 칸 (seat.py view): 읽기 전용 터미널 앱. curses 없이 직접 그린다 ----
