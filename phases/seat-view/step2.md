@@ -6,7 +6,7 @@
 
 - CLAUDE.md, docs/seat-view-2026-12-05/{PRD,ARCHITECTURE,ADR}.md — 설계서 「3. 전체 구조」 화면 모양, 「8. 상황별 동작」 단계 · 칸이 좁다 줄, 「10. 상세 설계」 `board.json`
 - `herdr/seat/seat.py` — `display_width` · `_fit` · `_pad` · `fmt_tokens` · `render` · `BoardLoop._render`(머리 줄 「 · 」 접기)
-- 테스트: `herdr/seat/test_core_board_render.py` (검증 세션이 먼저 커밋한다. 옛 `render` 테스트는 검증 세션이 `test_core_data.py`에서 이 커밋에 옮기거나 지운다)
+- 테스트: `herdr/seat/test_core_board_render.py` (검증 세션이 먼저 커밋한다. 옛 `render` 테스트는 옛 `render`를 지우는 step 6에서 검증 세션이 지운다)
 
 ## 의도
 
