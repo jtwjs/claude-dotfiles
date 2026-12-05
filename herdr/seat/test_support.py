@@ -112,7 +112,7 @@ def parse_json(text: str):
 class HerdrSession:
     """이름 붙인 헤드리스 herdr 세션 하나. 테스트가 끝나면(실패해도) 멈추고 지운다."""
 
-    def __init__(self, test: unittest.TestCase, config_path=None):
+    def __init__(self, test: unittest.TestCase, config_path=None, extra_env=None):
         require_tools(test)
         self.name = f"seat-t{os.getpid()}-{next(_counter)}"
         self.tmp = Path(tempfile.mkdtemp(prefix="seat-test-")).resolve()
@@ -131,10 +131,15 @@ class HerdrSession:
             "SEAT_CLAUDE_JSON": str(self.claude_json),
             "SEAT_CLAUDE_PROJECTS": str(self.projects),
             "SEAT_NOTIFY_LOG": str(self.notify_log),
+            # 사용자 ~/.claude/conductor.json을 읽어 진짜 gh를 부르지 않게 늘 시험 폴더를 가리킨다(파일은 테스트가 만든다)
+            "SEAT_CONDUCTOR_CONF": str(self.tmp / "conductor.json"),
         }
+        self.conductor_conf = self.tmp / "conductor.json"
+        extra = dict(extra_env or {})
+        path_rest = extra.pop("PATH", os.environ.get("PATH", ""))
         server_env = clean_env(dict(self.seat_env, HERDR_CONFIG_PATH=str(config_path),
-                                    PATH=f"{fake_claude_dir()}:{os.environ.get('PATH', '')}",
-                                    FAKE_CLAUDE_LOG=str(self.fake_log)))
+                                    PATH=f"{fake_claude_dir()}:{path_rest}",
+                                    FAKE_CLAUDE_LOG=str(self.fake_log), **extra))
         self._server_log = open(self.tmp / "server.log", "wb")
         self.proc = subprocess.Popen([HERDR, "--session", self.name, "server"], cwd=str(self.work),
                                      env=server_env, stdin=subprocess.DEVNULL, stdout=self._server_log,
