@@ -163,8 +163,11 @@ class Given_트랙_상태가_바뀔_때(BoardTest):
         self.assertIn("alpha-verify", first[0]["body"])
         time.sleep(2)
         self.assertEqual(len([n for n in self.notes() if n["title"] == "승인 대기"]), 1)
-        line = self.board_line("승인")
-        self.assertTrue(line and "alpha-verify" in line, self.board_text())
+        # seat-panel: 승인 창 줄은 오른쪽 칸 몫이라 board.json finn 항목으로 본다
+        model = json.loads((self.s.state / "board.json").read_text(encoding="utf-8"))
+        blocked = [f for f in model["finn"] if f.get("kind") == "blocked"]
+        self.assertEqual([f["name"] for f in blocked], ["alpha-verify"], model["finn"])
+        self.assertIn("!", self.track_line("alpha") or "", self.board_text())
 
     def test_idle_시간_초과면_지휘_칸에_한_줄이_들어간다(self):
         self.up("--timeout-min", "0.05", *FAST)
