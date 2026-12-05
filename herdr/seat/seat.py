@@ -475,6 +475,138 @@ def render(header: str, rows: list, width: int = 80) -> str:
     return "\n".join(lines) + "\n"
 
 
+# ---- 새 상태판: 단계 읽기와 그리기 (입출력 없음) ----
+
+def parse_phase(text: str) -> Optional[dict]:
+    """phases/<p>/index.json 글 → done · total · current · complete. 깨졌으면 None."""
+    try:
+        data = json.loads(text)
+    except (ValueError, TypeError):
+        return None
+    steps = data.get("steps") if isinstance(data, dict) else None
+    if not isinstance(steps, list):
+        return None
+    steps = [s for s in steps if isinstance(s, dict)]
+    done = sum(1 for s in steps if s.get("status") == "completed")
+    pending = [s for s in steps if s.get("status") != "completed"]
+    cur = pending[0] if pending else (steps[-1] if steps else {})
+    return {"done": done, "total": len(steps), "current": str(cur.get("name") or ""),
+            "complete": not pending}
+
+
+def progress_bar(done: int, total: int, width: int = 5) -> str:
+    filled = round(width * done / total) if total else 0
+    filled = max(0, min(width, filled))
+    return "▓" * filled + "░" * (width - filled)
+
+
+def phase_text(entries) -> str:
+    """(수정 시각, index.json 글) 목록 → 트랙 줄 단계 칸 글."""
+    if not entries:
+        return "-"
+    parsed = [(mtime, p) for mtime, p in ((m, parse_phase(t)) for m, t in entries) if p is not None]
+    if not parsed:
+        return "단계 ?"
+    pool = [x for x in parsed if not x[1]["complete"]] or parsed
+    p = max(pool, key=lambda x: x[0])[1]
+    return f"{progress_bar(p['done'], p['total'])} {p['done']}/{p['total']} {p['current']}".rstrip()
+
+
+_CONDUCTOR_WORD = {"idle": "쉼", "done": "쉼", "working": "일함", "blocked": "승인 창", "unknown": "?"}
+_TRACK_MARK = {"working": "▶", "idle": "·", "done": "✓", "blocked": "!", "unknown": "?"}
+
+
+def _short_track(track: str, prefixes) -> str:
+    for p in prefixes or []:
+        if track.startswith(p + "-") and len(track) > len(p) + 1:
+            return track[len(p) + 1:]
+    return track
+
+
+def _hhmm(epoch) -> str:
+    return datetime.fromtimestamp(epoch).strftime("%H:%M") if epoch is not None else "-"
+
+
+def _fold(parts: List[str], width: int) -> List[str]:
+    """「 · 」 단위로 칸 너비에 맞춰 여러 줄로 접는다."""
+    out: List[str] = []
+    for part in parts:
+        if out and display_width(out[-1] + " · " + part) <= width:
+            out[-1] += " · " + part
+        else:
+            out.append(_fit(part, width))
+    return out
+
+
+def render_board(model: dict, width: int) -> str:
+    prefixes = model.get("repo_prefixes") or []
+    cond = model.get("conductor")
+    word = _CONDUCTOR_WORD.get((cond or {}).get("state"), "?") if cond else "없음"
+    wakes = model.get("wakes") or {}
+    head = [_hhmm(model.get("at")), f"지휘 {word}",
+            f"깨움 {wakes.get('today', 0)}(헛 {wakes.get('idle', 0)})",
+            f"출력 {fmt_tokens(model.get('output_today'))}"]
+    if wakes.get("unknown"):
+        head.append(f"판정 못 함 {wakes['unknown']}")
+    head += [str(w) for w in model.get("warnings") or []]
+    lines = _fold(head, width)
+
+    finn = model.get("finn") or []
+    gh = model.get("gh") or {}
+    gh_ok = gh.get("ok", True)
+
+    def finn_line(f: dict) -> str:
+        kind = f.get("kind")
+        if kind == "blocked":
+            return f" 승인 {f.get('name')}  {f.get('minutes', 0)}분"
+        if kind == "question":
+            mark = " ⛔" if f.get("blocks") else ""
+            return f" {f.get('label')}{mark} {_short_track(str(f.get('track') or ''), prefixes)}: {f.get('title')}"
+        return f" PR {f.get('repo')}#{f.get('number')} {f.get('title')}"
+
+    order = {"blocked": 1, "question": 2, "pr": 3}
+
+    def rank(f: dict) -> int:
+        if f.get("kind") == "question" and f.get("blocks"):
+            return 0
+        return order.get(f.get("kind"), 3)
+
+    items = sorted((f for f in finn if gh_ok or f.get("kind") != "pr"), key=rank)
+    rows = [finn_line(f) for f in items]
+    if not gh_ok:
+        rows.append(f" PR gh 확인 실패 (마지막 {_hhmm(gh.get('last_ok'))})")
+    if items:
+        lines.append(f"Finn 차례 {len(items)}")
+    elif not gh_ok:
+        lines.append("Finn 차례")
+    else:
+        lines.append("Finn 차례 없음")
+    lines += rows
+
+    lines.append("트랙")
+    for t in model.get("tracks") or []:
+        track = str(t.get("track") or "")
+        name = _short_track(track, prefixes)
+        role = _ROLE_LABEL.get(t.get("role"))
+        if role:
+            name += " " + role
+        phase = str(t.get("phase") or "-")
+        if t.get("waiting"):
+            parts = phase.split(" ", 2)
+            phase = " ".join(parts[:2] + ["답 대기"]) if len(parts) >= 2 and "/" in parts[1] else "답 대기"
+        mark = _TRACK_MARK.get(t.get("state"), "?")
+        lines.append(f" {mark} {name} {phase} {t.get('minutes', 0)}분")
+
+    cleanup = model.get("cleanup")
+    if cleanup is None:
+        lines.append("정리 지휘 설정 없음")
+    else:
+        a, b = (list(cleanup.get("verify") or [0, 0]) + [0, 0])[:2]
+        lines.append(f"정리 지울 worktree {len(cleanup.get('worktrees') or [])} · 검사 {a}/{b}")
+
+    return "\n".join(_fit(l, width) for l in lines) + "\n"
+
+
 # ---- 지휘 입력 줄 판정 (입출력 없음) ----
 
 _ESC_RE = re.compile(r"\x1b(?:\[([0-9;:?]*)([@-~])|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
