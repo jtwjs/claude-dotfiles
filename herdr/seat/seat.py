@@ -849,8 +849,8 @@ def input_state(screen: str) -> str:
 # ---- 셸: herdr · 파일 · 시계 (여기부터 입출력이 있다) ----
 
 SEAT_LABEL = "seat"
-TAB_COMMAND, TAB_TRACK, TAB_BACK = "지휘", "트랙", "뒤"
-ROLE_TAB = {"verify": TAB_TRACK, "impl": TAB_BACK}
+TAB_COMMAND, TAB_BACK = "지휘", "뒤"  # 트랙 탭은 트랙을 열 때 트랙 이름으로 생긴다
+ROLES = ("verify", "impl")
 NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 
 
@@ -1030,8 +1030,7 @@ def cmd_up(h: Herdr, a) -> int:
     ws = created["workspace"]["workspace_id"]
     root_pane = created["root_pane"]["pane_id"]
     h("tab", "rename", created["tab"]["tab_id"], TAB_COMMAND)
-    for label in (TAB_TRACK, TAB_BACK):
-        h("tab", "create", "--workspace", ws, "--label", label, "--cwd", cwd, "--no-focus")
+    h("tab", "create", "--workspace", ws, "--label", TAB_BACK, "--cwd", cwd, "--no-focus")
     board_pane = h("pane", "split", root_pane, "--direction", "right", "--ratio", f"{UP_CONDUCTOR_RATIO:g}",
                    "--cwd", cwd, "--no-focus")["pane"]["pane_id"]
     view_pane = h("pane", "split", board_pane, "--direction", "down", "--ratio", f"{UP_BOARD_RATIO:g}",
@@ -1062,23 +1061,39 @@ def cmd_track(h: Herdr, a) -> int:
     name = f"{a.track}-{a.role}"
     cwd = os.path.realpath(a.cwd)
     ws = _seat_workspace(h)
-    tab = None
-    if ws is not None:
-        tab = next((t.get("tab_id") for t in h("tab", "list", "--workspace", ws).get("tabs", [])
-                    if t.get("label") == ROLE_TAB[a.role]), None)
-    if tab is None:
-        _warn(f"seat 워크스페이스의 「{ROLE_TAB[a.role]}」 탭이 없다. seat up을 먼저 부른다")
+    if ws is None:
+        _warn("seat 워크스페이스가 없다. seat up을 먼저 부른다")
         return 2
-    if any(ag.get("name") == name for ag in h("agent", "list").get("agents", [])):
+    # 이름 검사는 탭을 만들기 전에 한다
+    agents = h("agent", "list").get("agents", [])
+    if any(ag.get("name") == name for ag in agents):
         _warn(f"{name} 에이전트가 이미 있다")
+        return 2
+    # 트랙 탭 = seat 워크스페이스에서 라벨이 트랙 이름인 탭
+    tab = next((t.get("tab_id") for t in h("tab", "list", "--workspace", ws).get("tabs", [])
+                if t.get("label") == a.track), None)
+    if tab is None and a.role == "impl":
+        _warn(f"「{a.track}」 탭이 없다. 검증을 먼저 띄운다")
         return 2
 
     trust_ok = write_trust(cwd)
 
-    panes = [p for p in h("pane", "list", "--workspace", ws).get("panes", []) if p.get("tab_id") == tab]
-    direction = "right" if len(panes) % 2 == 1 else "down"
-    new_pane = h("pane", "split", panes[-1]["pane_id"], "--direction", direction, "--cwd", cwd,
-                 "--no-focus")["pane"]["pane_id"]
+    created_tab = None
+    if tab is None:  # 검증, 트랙 탭 없음: 새 탭의 첫 칸에 띄운다(더 나누지 않는다)
+        created = h("tab", "create", "--workspace", ws, "--label", a.track, "--cwd", cwd, "--no-focus")
+        created_tab = created["tab"]["tab_id"]
+        new_pane = created["root_pane"]["pane_id"]
+    else:
+        panes = [p for p in h("pane", "list", "--workspace", ws).get("panes", []) if p.get("tab_id") == tab]
+        if a.role == "impl":  # 같은 트랙 검증 칸(없으면 탭 첫 칸)의 오른쪽 반
+            vpane = next((ag.get("pane_id") for ag in agents if ag.get("name") == f"{a.track}-verify"), None)
+            base = vpane if vpane in {p.get("pane_id") for p in panes} else panes[0]["pane_id"]
+            new_pane = h("pane", "split", base, "--direction", "right", "--ratio", "0.5", "--cwd", cwd,
+                         "--no-focus")["pane"]["pane_id"]
+        else:  # 다시 연 검증(드문 일): 지금 나누기 규칙, 자리는 맞추지 않는다
+            direction = "right" if len(panes) % 2 == 1 else "down"
+            new_pane = h("pane", "split", panes[-1]["pane_id"], "--direction", direction, "--cwd", cwd,
+                         "--no-focus")["pane"]["pane_id"]
     sid = str(uuid.uuid4())
     not_ready = False
     try:
@@ -1086,6 +1101,13 @@ def cmd_track(h: Herdr, a) -> int:
           "--session-id", sid, *a.claude_args)
     except HerdrError as e:
         if e.code != "agent_not_ready":
+            if created_tab is not None:
+                _warn(f"{name} 시작 실패({e}). 이 명령이 만든 탭 {created_tab}을 닫는다")
+                try:
+                    h("tab", "close", created_tab)
+                except HerdrError as close_err:
+                    _warn(f"탭 {created_tab} 닫기 실패({close_err})")
+                return 1
             _warn(f"{name} 시작 실패({e}). 이 명령이 만든 칸 {new_pane}을 닫는다")
             try:
                 h("pane", "close", new_pane)
@@ -1848,7 +1870,7 @@ def main(argv) -> int:
         _warn("claude 세션 이름은 herdr 이름과 같게 seat가 준다. -n 대신 --conductor로 정한다")
         return 2
     if a.cmd == "track":
-        if a.role not in ROLE_TAB:
+        if a.role not in ROLES:
             _warn(f"--role은 verify · impl 중 하나다: {a.role!r}")
             return 2
         if not NAME_RE.fullmatch(f"{a.track}-{a.role}"):
