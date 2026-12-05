@@ -214,6 +214,28 @@ class Given_지울_worktree(CleanupBoardTest):
         lines = self.s.wait_for(self.cleanup_lines, timeout=10)
         self.assertEqual(lines, [self.expected_line()], self.s.fake_lines())
 
+    def test_스캔_뒤_바뀐_worktree면_cleanup을_넣지_않고_미룸을_남긴다(self):
+        """후보를 찾은 뒤 넣기 전에 worktree에 파일이 생기면 넣지 않는다(step 15, 리뷰 지적).
+        gh가 실패하는 동안은 지난 후보가 그대로 남아, 넣기 직전 다시 보는 것만이 막는다."""
+        self.up(*LONG, *FAST, *GH_FAST)
+        self.s.report(self.conductor_pane(), "working")
+        self.merge()
+        self.assertTrue(self.s.wait_for(lambda: self.cleanup_records("deferred"), timeout=15), self.wake())
+        self.gh.set_mode("fail")  # 지난 후보가 남는다
+        time.sleep(2)
+        note = self.wt / "notes.md"
+        note.write_text("아직 안 올린 글\n", encoding="utf-8")
+        self.s.report(self.conductor_pane(), "idle")
+        changed = self.s.wait_for(
+            lambda: [w for w in self.cleanup_records("deferred") if w["reason"] == "worktree changed"], timeout=10)
+        self.assertTrue(changed, self.wake())
+        time.sleep(2)
+        self.assertEqual(self.cleanup_lines(), [], self.s.fake_lines())
+        self.assertEqual(len([w for w in self.cleanup_records("deferred") if w["reason"] == "worktree changed"]), 1)
+        note.unlink()  # 다시 깨끗해지면 깨운다(깨운 집합에 넣지 않았다)
+        lines = self.s.wait_for(self.cleanup_lines, timeout=10)
+        self.assertEqual(lines, [self.expected_line()], self.s.fake_lines())
+
     def test_timeout과_cleanup이_겹치면_timeout을_먼저_넣는다(self):
         self.merge()
         self.up(*QUICK, *FAST, *GH_FAST)

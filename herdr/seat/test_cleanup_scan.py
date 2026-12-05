@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -177,6 +178,53 @@ PS_ROWS = [
 ]
 
 
+class 끝나지_않은_phase(TmpCase):
+    """gh_scan — 머지 · 깨끗함 · HEAD 같음 · 안 잠김인데 worktree에 phase가 있는 경우(step 15, 리뷰 지적).
+    phase 하나를 PR 둘로 나눠 내는 트랙은 앞 PR이 머지되면 조건 넷이 다 맞는다. 아직 일하는 worktree다."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo = make_repo(self.tmp, "demo")
+        self.gh = FakeGh(self.tmp)
+        steps = lambda done: {"steps": [{"step": i, "name": f"s{i}", "status": "completed" if i <= done else "pending"}
+                                        for i in (1, 2, 3)]}
+        files = {"unfinished": json.dumps(steps(2)), "broken": "{반쯤", "finished": json.dumps(steps(3))}
+        self.wt = {}
+        for i, (n, text) in enumerate(files.items()):
+            wt = self.tmp / f"demo-{n}"
+            add_worktree(self.repo, wt, f"f/{n}")
+            (wt / "phases" / "x").mkdir(parents=True)
+            (wt / "phases" / "x" / "index.json").write_text(text, encoding="utf-8")
+            git(wt, "add", "phases")
+            git(wt, "commit", "-q", "-m", "phase")
+            self.gh.answer_merged("demo", f"f/{n}", [{"number": 20 + i, "headRefOid": git(wt, "rev-parse", "HEAD"),
+                                                      "mergedAt": "2026-12-05T01:00:00Z"}])
+            self.wt[n] = wt
+        self.env(self.gh.env())
+        self.conf = {"seat": real(self.tmp / "seat"), "repos": [real(self.repo)]}
+        self.found = [real(c["path"]) for c in seat.gh_scan(self.conf, None, NOW)["candidates"]]
+
+    def test_끝나지_않은_phase가_있는_worktree는_지울_후보가_아니다(self):
+        self.assertNotIn(real(self.wt["unfinished"]), self.found)
+
+    def test_깨진_index_json이_있는_worktree도_지울_후보가_아니다(self):
+        self.assertNotIn(real(self.wt["broken"]), self.found)
+
+    def test_모든_phase가_끝난_worktree는_지울_후보다(self):
+        self.assertEqual(self.found, [real(self.wt["finished"])])
+
+    def test_git_status는_index_lock을_잡지_않는다(self):
+        """스캔의 git status가 index를 다시 쓰면 그 순간 트랙의 git commit이 index.lock으로 실패할 수 있다."""
+        wt = self.wt["finished"]
+        index = Path(git(wt, "rev-parse", "--git-dir")) / "index"
+        tracked = wt / "phases" / "x" / "index.json"
+        later = tracked.stat().st_mtime + 120
+        os.utime(tracked, (later, later))  # 내용은 같고 시각만 바뀜 → git status가 index를 새로 고치려 한다
+        before = index.stat().st_mtime_ns
+        seat.gh_scan(self.conf, None, NOW)
+        self.assertEqual(index.stat().st_mtime_ns, before)
+
+
 class 검사_수_읽기(TmpCase):
     """verify_count."""
 
@@ -190,6 +238,18 @@ class 검사_수_읽기(TmpCase):
     def write(self, harness_text: str, rows) -> None:
         (self.repo / ".claude" / "harness.json").write_text(harness_text, encoding="utf-8")
         self.ps.write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+    def test_ps_출력에_UTF8이_아닌_바이트가_있어도_검사_수를_센다(self):
+        """argv에 UTF-8이 아닌 바이트가 든 프로세스 하나에 상태판이 바퀴마다 오류로만 그려졌다(step 15, 리뷰 지적)."""
+        self.write(json.dumps(HARNESS), [])
+        out = self.tmp / "ps-out.bin"
+        out.write_bytes(("\n".join(PS_ROWS) + "\n").encode("utf-8") + b"99 1 weird\xff name\n")
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "ps").write_text(f'#!/bin/sh\ncat "{out}"\n')
+        (bin_dir / "ps").chmod(0o755)
+        self.env({"PATH": f"{bin_dir}:{os.environ.get('PATH', '')}"}, drop=("CLAUDE_VERIFY_PS", "CLAUDE_VERIFY_MAX"))
+        self.assertEqual(seat.verify_count(self.conf), (1, 2))
 
     def test_가짜_ps_목록으로_검사_1_상한_2를_센다(self):
         self.write(json.dumps(HARNESS), PS_ROWS)
