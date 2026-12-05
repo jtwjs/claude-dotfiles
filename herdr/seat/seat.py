@@ -1922,6 +1922,37 @@ def clip_ansi(line: str, width: int) -> str:
     return out + "…\x1b[0m"
 
 
+_SAFE_KEEP_RE = re.compile(r"\x1b\[[0-9;]*m|\x1b\]8;[^\x07\x1b]*;[^\x07\x1b]*(?:\x07|\x1b\\)")
+_SAFE_DROP_RE = re.compile(
+    r"\x1b\[[0-?]*[ -/]*[@-~]?"  # CSI(커서 · 화면 지우기 · 보고 요청 등)
+    r"|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?"  # OSC(클립보드 52 · 창 제목 등)
+    r"|\x1b[P_^X][\s\S]*?(?:\x1b\\|$)"  # DCS · APC(그림) · PM · SOS
+    r"|\x1b[\s\S]?"  # 두 글자 ESC · 홀로 남은 ESC
+)
+_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def safe_term(s: str) -> str:
+    """바깥 글을 화면에 내기 전에 거른다: 색(SGR)과 링크(OSC 8)만 남기고 다른 신호 · 제어 글자는 지운다."""
+    s = s.expandtabs(4)
+    out: List[str] = []
+    pos = 0
+    while pos < len(s):
+        i = s.find("\x1b", pos)
+        if i < 0:
+            out.append(_CTRL_RE.sub("", s[pos:]))
+            break
+        out.append(_CTRL_RE.sub("", s[pos:i]))
+        keep = _SAFE_KEEP_RE.match(s, i)
+        if keep:
+            out.append(keep.group(0))
+            pos = keep.end()
+            continue
+        drop = _SAFE_DROP_RE.match(s, i)
+        pos = drop.end() if drop and drop.end() > i else i + 1
+    return "".join(out)
+
+
 GLOW_TIMEOUT_S = 10
 GLOW_MISSING = "서식을 보려면 glow가 필요하다: brew install glow"
 
@@ -2251,6 +2282,32 @@ class Viewer:
             return
         self.showing, self.drawn_at = data, None
 
+    @staticmethod
+    def _convert_svg(path: str, cache: str) -> bool:
+        """rsvg-convert로 같은 폴더 임시 파일에 쓰고, 끝까지 된 PNG만 캐시 이름으로 옮긴다.
+        실패 · 시간 초과 · 끝내기(SystemExit)면 임시 파일을 지운다(subprocess.run이 자식을 먼저 죽인다)."""
+        tmp = None
+        try:
+            os.makedirs(os.path.dirname(cache), exist_ok=True)
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(cache), prefix=".", suffix=".png")
+            os.close(fd)
+            r = subprocess.run(["rsvg-convert", "-w", str(RSVG_WIDTH), "-o", tmp, path],
+                               capture_output=True, timeout=RSVG_TIMEOUT_S)
+            with open(tmp, "rb") as f:
+                ok = r.returncode == 0 and png_size(f.read(24)) is not None
+            if ok:
+                os.replace(tmp, cache)
+                tmp = None
+            return ok
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        finally:
+            if tmp is not None:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+
     def _svg_png(self, path: str, svg: bytes, link: str) -> Optional[bytes]:
         """SVG → PNG(상태 폴더 img/<sha256>.png에 캐시). 실패면 안내 한 줄과 None."""
         cache = os.path.join(self.state, "img", hashlib.sha256(svg).hexdigest() + ".png")
@@ -2258,18 +2315,7 @@ class Viewer:
             if shutil.which("rsvg-convert") is None:
                 self.message = RSVG_MISSING
                 return None
-            try:
-                os.makedirs(os.path.dirname(cache), exist_ok=True)
-                r = subprocess.run(["rsvg-convert", "-w", str(RSVG_WIDTH), "-o", cache, path],
-                                   capture_output=True, timeout=RSVG_TIMEOUT_S)
-                ok = r.returncode == 0 and os.path.isfile(cache)
-            except (OSError, subprocess.TimeoutExpired):
-                ok = False
-            if not ok:
-                try:
-                    os.unlink(cache)  # 반쯤 쓴 캐시를 다음에 그림으로 보지 않게
-                except OSError:
-                    pass
+            if not self._convert_svg(path, cache):
                 self.message = f"그림 변환 실패: {link}"
                 return None
         try:
@@ -2413,8 +2459,20 @@ class Viewer:
         lines = self._finn_lines(width, now) if self.tab == "finn" else self._doc_lines(width, rows)
         if self.message:
             lines = lines[:rows - 1] + [""] * (rows - 1 - len(lines)) + [self.message]
-        lines = [clip_ansi(l, width) for l in lines[:rows]]  # 신호는 0칸으로 세어 자른다
+        # 화면 줄이 모두 지나는 한 곳: 바깥 글의 신호를 거른 뒤 신호는 0칸으로 세어 자른다
+        lines = [clip_ansi(safe_term(l), width) for l in lines[:rows]]
         return lines + [""] * (rows - len(lines))
+
+
+def _write_all(fd: int, data: bytes) -> None:
+    """남은 바이트가 없을 때까지 쓴다. 신호(SIGWINCH)로 일부만 쓰이거나 끊겨도 나머지를 다시 쓴다."""
+    view = memoryview(data)
+    while view:
+        try:
+            n = os.write(fd, view)
+        except InterruptedError:
+            continue
+        view = view[n:]
 
 
 def _cell_px(fd: int) -> Tuple[int, int]:
@@ -2436,13 +2494,13 @@ def _view_image(fd: int, viewer: "Viewer", width: int, rows: int, redraw: bool) 
     cw, ch = _cell_px(fd)
     c, r = fit_cells(w, h, width, max(1, rows - 1), cw, ch)  # 맨 아래 한 줄은 남겨 화면이 밀리지 않게
     out = (KITTY_DELETE if redraw else b"") + b"\x1b[2J\x1b[H" + b"".join(kitty_chunks(viewer.showing or b"", c, r))
-    os.write(fd, out)
+    _write_all(fd, out)
     viewer.drawn_at = (width, rows)
 
 
 def _view_draw(fd: int, lines: List[str]) -> None:
     out = "".join(f"\x1b[{i + 1};1H\x1b[2K{line}\x1b[0m" for i, line in enumerate(lines))
-    os.write(fd, out.encode("utf-8", "replace"))
+    _write_all(fd, out.encode("utf-8", "replace"))
 
 
 def cmd_view(a) -> int:
@@ -2468,7 +2526,7 @@ def cmd_view(a) -> int:
     try:
         if is_tty:
             tty.setraw(fin)
-        os.write(fout, b"\x1b[?1049h\x1b[?25l\x1b[2J")
+        _write_all(fout, b"\x1b[?1049h\x1b[?25l\x1b[2J")
         last: Optional[List[str]] = None
         buf = b""
         while True:
@@ -2480,11 +2538,11 @@ def cmd_view(a) -> int:
                 resized[0] = False
                 last = None
                 if viewer.showing is None:
-                    os.write(fout, b"\x1b[2J")
+                    _write_all(fout, b"\x1b[2J")
             if viewer.dismissed:
                 viewer.dismissed = False
                 last = None
-                os.write(fout, KITTY_DELETE + b"\x1b[2J")
+                _write_all(fout, KITTY_DELETE + b"\x1b[2J")
             if viewer.showing is not None:
                 if viewer.drawn_at != (width, rows) or was_resized:
                     _view_image(fout, viewer, width, rows, redraw=viewer.drawn_at is not None)
@@ -2519,7 +2577,7 @@ def cmd_view(a) -> int:
     finally:
         # q · 예외 · Ctrl-C · SIGTERM 모두 터미널을 되돌린다
         try:
-            os.write(fout, (KITTY_DELETE if viewer.showing is not None else b"") + b"\x1b[0m\x1b[?25h\x1b[?1049l")
+            _write_all(fout, (KITTY_DELETE if viewer.showing is not None else b"") + b"\x1b[0m\x1b[?25h\x1b[?1049l")
         except OSError:
             pass
         if old is not None:
