@@ -21,9 +21,9 @@
     {
       "step": 3,
       "name": "board-rules",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 c429e5c"
+      "summary": "테스트 c429e5c · 구현 7ae6bf0 — 질문 대기 예외 · 새 질문 고르기 · 헛깨움 · 지울 후보 · 검사 수, 판정 둘 통과(전체 161개). 첫 전체 실행의 실패 1개는 검증 세션 커밋 5d084f4가 Ghostty 테스트를 깬 것이라 4ac862d로 고치고 다시 판정. 구현 선택: rows의 waiting 키는 두 인자 중 하나라도 줄 때만, 질문 전에 선 시간 초과는 닫힌 시각이 늦으면 다시 잼, 질문 대기 동안 미룬 깨우기 지움"
     },
     {
       "step": 4,
