@@ -56,9 +56,9 @@
     {
       "step": 8,
       "name": "herdr-config",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 89e9df5"
+      "summary": "테스트 89e9df5 · 구현 8445ca3 — herdr 설정에 상태 기호 symbols · 사이드바 rows($step · $waiting) · 탭 줄 bar · 테마 terminal · 칸 테두리 이름, 판정 둘 통과(전체 204개). command 꼴: python3 \"$HOME/.config/herdr/seat/seat.py\" bar. 근거: --default-config 주석엔 셸 여부가 없어, 이름 붙인 시험 세션에 echo · $HOME command를 넣어 셸로 돌고 $HOME이 풀리는 것을 봄(herdr 0.9.5). 알려진 한계: herdr 서버 PATH에 python3가 없으면 탭 줄이 빈다(추정, 머지 뒤 실제 화면에서 확인)"
     },
     {
       "step": 9,
