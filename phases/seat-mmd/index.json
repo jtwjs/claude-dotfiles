@@ -1,0 +1,24 @@
+{
+  "project": "claude-dotfiles",
+  "phase": "seat-mmd",
+  "docs": "",
+  "after": [
+    "seat-view"
+  ],
+  "steps": [
+    {
+      "step": 1,
+      "name": "mermaid-image",
+      "status": "pending",
+      "tdd": true,
+      "summary": ""
+    },
+    {
+      "step": 2,
+      "name": "real-env",
+      "status": "pending",
+      "tdd": false,
+      "summary": ""
+    }
+  ]
+}
