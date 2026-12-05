@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import glob
+import hashlib
 import json
 import os
 import re
@@ -1860,12 +1861,75 @@ def cmd_bar(a) -> int:
 
 # ---- 보는 칸 (seat.py view): 읽기 전용 터미널 앱. curses 없이 직접 그린다 ----
 
+_FENCE_RE = re.compile(r"\s{0,3}(`{3,}|~{3,})")
+_IMAGE_LINE_RE = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+_ANSI_TOKEN_RE = re.compile(r"\x1b\[[0-9;:?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
+
+
+def split_doc(text: str) -> List[Tuple[str, str]]:
+    """설계서 글 → (text, 글 덩어리) · (image, 그림 줄). 그림 줄은 코드 울타리 밖에서 줄 전체가 이미지 하나인 줄.
+    빈칸 · 빈 줄만 있는 글 덩어리는 넣지 않는다."""
+    out: List[Tuple[str, str]] = []
+    buf: List[str] = []
+    fence: Optional[str] = None
+
+    def flush():
+        if buf and "\n".join(buf).strip():
+            out.append(("text", "\n".join(buf)))
+        buf.clear()
+
+    for line in text.splitlines():
+        m = _FENCE_RE.match(line)
+        if fence is None and m:
+            fence = m.group(1)[0] * 3
+        elif fence is not None and m and m.group(1).startswith(fence):
+            fence = None
+        elif fence is None and _IMAGE_LINE_RE.fullmatch(line.strip()):
+            flush()
+            out.append(("image", line.strip()))
+            continue
+        buf.append(line)
+    flush()
+    return out
+
+
+def clip_ansi(line: str, width: int) -> str:
+    """보이는 글자(ANSI 0칸 · 한글 2칸)가 width를 넘으면 신호는 지키며 잘라 …를 붙인다. 끝은 늘 ESC[0m."""
+    parts: List[Tuple[bool, str]] = []  # (신호인가, 조각)
+    pos = 0
+    for m in _ANSI_TOKEN_RE.finditer(line):
+        if m.start() > pos:
+            parts.append((False, line[pos:m.start()]))
+        parts.append((True, m.group(0)))
+        pos = m.end()
+    if pos < len(line):
+        parts.append((False, line[pos:]))
+    if sum(display_width(t) for sig, t in parts if not sig) <= width:
+        return line + "\x1b[0m"
+    out, used = "", 0
+    for sig, t in parts:
+        if sig:
+            out += t
+            continue
+        for c in t:
+            cw = display_width(c)
+            if used + cw > width - 1:
+                return out + "…\x1b[0m"
+            out += c
+            used += cw
+    return out + "…\x1b[0m"
+
+
+GLOW_TIMEOUT_S = 10
+GLOW_MISSING = "서식을 보려면 glow가 필요하다: brew install glow"
+
 VIEW_POLL_S = 0.5  # 키가 없어도 이 간격으로 파일 수정 시각을 본다
 VIEW_ESC_WAIT_S = 0.05  # Esc 뒤 이만큼 글자가 없으면 Esc 하나(화살표 신호와 가른다)
 _VIEW_KEYS = {b"\x1b[A": "up", b"\x1b[B": "down", b"\x1b[C": "right", b"\x1b[D": "left",
               b"\x1bOA": "up", b"\x1bOB": "down", b"\x1bOC": "right", b"\x1bOD": "left",
               b"\x1b[5~": "pgup", b"\x1b[6~": "pgdn", b"\t": "tab", b"\r": "enter", b"\n": "enter",
-              b" ": "space", b"j": "down", b"k": "up", b"q": "quit", b"\x03": "quit"}
+              b" ": "space", b"j": "down", b"k": "up", b"q": "quit", b"\x03": "quit",
+              b"n": "next", b"p": "prev"}
 _VIEW_SEQ_RE = re.compile(rb"\x1b(?:\[[0-9;?]*[@-~]|O[@-~])")
 
 
@@ -1942,6 +2006,8 @@ class Viewer:
         self.doc_index = 0
         self.scroll = 0
         self._doc_cache: Dict[str, Tuple[float, List[str]]] = {}
+        self._glow_cache: Dict[Tuple[str, int], List[str]] = {}  # (덩어리 sha256, 너비) → 줄(메모리에만)
+        self._image_rows: List[int] = []  # 지금 설계서 몸통에서 그림 줄 자리
         self.page = 10
 
     # ── 읽기 ──
@@ -2076,7 +2142,48 @@ class Viewer:
             self.scroll = max(0, self.scroll - self.page)
         elif k in ("pgdn", "space"):
             self.scroll += self.page
+        elif k == "next":
+            self.scroll = next((r for r in self._image_rows if r > self.scroll), self.scroll)
+        elif k == "prev":
+            self.scroll = next((r for r in reversed(self._image_rows) if r < self.scroll), self.scroll)
         return False
+
+    # ── 설계서 글 서식 ──
+    def _glow(self, chunk: str, width: int) -> List[str]:
+        """글 덩어리 하나를 glow로 그린다. 같은 덩어리 · 같은 너비면 다시 부르지 않는다(실패도 기억)."""
+        key = (hashlib.sha256(chunk.encode("utf-8")).hexdigest(), width)
+        if key in self._glow_cache:
+            return self._glow_cache[key]
+        try:
+            r = subprocess.run(["glow", "-s", "dark", "-w", str(max(1, width - 2)), "-"], input=chunk,
+                               capture_output=True, text=True, encoding="utf-8", errors="replace",
+                               timeout=GLOW_TIMEOUT_S)
+            ok = r.returncode == 0
+            out = r.stdout.splitlines() if ok else []
+        except (OSError, subprocess.TimeoutExpired):
+            ok, out = False, []
+        lines = out if ok else chunk.splitlines() + ["글 서식 실패"]
+        self._glow_cache[key] = lines
+        return lines
+
+    def render_doc(self, raw: List[str], width: int) -> List[str]:
+        """설계서 원문 줄 → 화면 몸통 줄. glow가 없으면 원문과 설치 안내 한 줄."""
+        has_glow = shutil.which("glow") is not None
+        body: List[str] = [] if has_glow else [GLOW_MISSING]
+        self._image_rows = []
+        n = 0
+        for kind, value in split_doc("\n".join(raw)):
+            if kind == "image":
+                n += 1
+                m = _IMAGE_LINE_RE.fullmatch(value)
+                alt = (m.group(1) if m else "") or os.path.basename(m.group(2) if m else value)
+                self._image_rows.append(len(body))
+                body.append(f"그림 {n} · {alt} · Enter로 보기")
+            elif has_glow:
+                body += self._glow(value, width)
+            else:
+                body += value.splitlines()
+        return body
 
     # ── 그리기 ──
     def _stale(self, now: float) -> str:
@@ -2160,10 +2267,11 @@ class Viewer:
         if cur is None:
             lines.append("열린 트랙 설계서 없음")
             return lines
-        body = self.doc_lines(cur[1])
-        if body is None:
+        raw = self.doc_lines(cur[1])
+        if raw is None:
             lines.append("근거 설계서 없음")
             return lines
+        body = self.render_doc(raw, width)
         self.page = max(1, rows - 2)
         self.scroll = max(0, min(self.scroll, max(0, len(body) - (rows - 1))))
         return lines + body[self.scroll:self.scroll + rows - 1]
@@ -2172,7 +2280,7 @@ class Viewer:
         lines = self._finn_lines(width, now) if self.tab == "finn" else self._doc_lines(width, rows)
         if self.message:
             lines = lines[:rows - 1] + [""] * (rows - 1 - len(lines)) + [self.message]
-        lines = [_fit(l, width) for l in lines[:rows]]
+        lines = [clip_ansi(l, width) for l in lines[:rows]]  # 신호는 0칸으로 세어 자른다
         return lines + [""] * (rows - len(lines))
 
 
