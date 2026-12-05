@@ -57,6 +57,7 @@ class _Segment:
     start: float
     timed_out: bool = False
     notified: bool = False  # 이 구간의 승인 대기 알림을 냈나
+    timed_out_at: Optional[float] = None  # 시간 초과를 세운 시각(답 뒤 다시 잴 때 비교)
 
 
 @dataclass
@@ -91,8 +92,13 @@ class Board:
         self._last_written = sig
         return [_record(now, kind, entries, reason)]
 
-    def tick(self, agents: list, now: float, tracks=None) -> Tick:
-        """tracks: 알림 · 깨우기 대상 이름 집합. 빈 집합이면 아무도 대상이 아니고, None이면 지휘 밖 모든 칸이다."""
+    def tick(self, agents: list, now: float, tracks=None, waiting=None, restarts=None) -> Tick:
+        """tracks: 알림 · 깨우기 대상 이름 집합. 빈 집합이면 아무도 대상이 아니고, None이면 지휘 밖 모든 칸이다.
+        waiting: 열린 질문이 있는 칸 이름 집합. 그 칸의 idle · done · unknown 구간은 시간 초과로 깨우지 않는다.
+        restarts: 칸 이름 → 그 트랙 질문이 닫힌 시각. 시간 초과는 구간 시작과 닫힌 시각 중 늦은 쪽부터 잰다."""
+        show_waiting = waiting is not None or restarts is not None  # 둘 다 None이면 줄 꼴도 지금 그대로
+        waiting = waiting or set()
+        restarts = restarts or {}
         t = Tick()
         self._prompt_entries = []
         conductor_status = None
@@ -114,21 +120,34 @@ class Board:
             if watched and status == "blocked" and not seg.notified:
                 seg.notified = True
                 t.notifications.append(("승인 대기", f"{key} 승인 창에서 기다림"))
-            if watched and not seg.timed_out and now - seg.start >= self.timeout_s:
+            is_waiting = key in waiting
+            restart = restarts.get(key)
+            if seg.timed_out and restart is not None and seg.timed_out_at is not None and restart > seg.timed_out_at:
+                seg.timed_out = False  # 답이 시간 초과 뒤에 왔으면 답 시각부터 다시 잰다
+                seg.timed_out_at = None
+            since = max(seg.start, restart) if restart is not None else seg.start
+            hold = is_waiting and status in ("idle", "done", "unknown")
+            if hold:
+                self._pending.pop(key, None)
+            if watched and not hold and not seg.timed_out and now - since >= self.timeout_s:
                 seg.timed_out = True
+                seg.timed_out_at = now
                 if status in TIMEOUT_STATES:
                     minutes = int((now - seg.start) // 60)
                     t.notifications.append(("시간 초과", f"{key} {status} {minutes}분째"))
                     self._pending[key] = seg.start
                 else:
                     t.records.append(_record(now, "logged", self._entries([key], now), "working"))
-            t.rows.append({
+            row = {
                 "name": agent.get("name"),
                 "pane_id": agent.get("pane_id"),
                 "status": status,
                 "minutes": int((now - seg.start) // 60),
                 "timed_out": seg.timed_out,
-            })
+            }
+            if show_waiting:
+                row["waiting"] = is_waiting
+            t.rows.append(row)
 
         for key in list(self._segments):
             if key not in seen:
@@ -605,6 +624,158 @@ def render_board(model: dict, width: int) -> str:
         lines.append(f"정리 지울 worktree {len(cleanup.get('worktrees') or [])} · 검사 {a}/{b}")
 
     return "\n".join(_fit(l, width) for l in lines) + "\n"
+
+
+# ---- 상태판 판정 규칙 (입출력 없음) ----
+
+def new_alerts(seen: set, open_qs: list, first: bool) -> Tuple[list, set]:
+    """처음 본 이름표 중 트랙을 멈추는 질문과 새 seen. 첫 바퀴면 울리지 않고 seen만 채운다."""
+    seen = set(seen)
+    alerts = []
+    for q in open_qs:
+        label = q.get("label")
+        if label in seen:
+            continue
+        seen.add(label)
+        if not first and q.get("blocks"):
+            alerts.append(q)
+    return alerts, seen
+
+
+_WORK_RES = (re.compile(r"\bseat\.py\s+(ask|track)\b"), re.compile(r"\bherdr\s+pane\s+close\b"))
+
+
+def transcript_events(line: str) -> list:
+    """대화 기록 한 줄 → 도구 부름(tool) · 응답 끝(end) 목록. 곁가지 · assistant 밖 줄은 빈 목록."""
+    try:
+        obj = json.loads(line)
+    except (ValueError, TypeError):
+        return []
+    if not isinstance(obj, dict) or obj.get("type") != "assistant" or obj.get("isSidechain"):
+        return []
+    at = _utc_epoch(obj.get("timestamp"))
+    msg = obj.get("message")
+    if at is None or not isinstance(msg, dict):
+        return []
+    out = []
+    content = msg.get("content")
+    for block in content if isinstance(content, list) else []:
+        if isinstance(block, dict) and block.get("type") == "tool_use":
+            inp = block.get("input") if isinstance(block.get("input"), dict) else {}
+            cmd = inp.get("command")
+            out.append({"at": at, "kind": "tool", "name": str(block.get("name") or ""),
+                        "command": cmd if isinstance(cmd, str) else ""})
+    if msg.get("stop_reason") == "end_turn":
+        out.append({"at": at, "kind": "end", "name": "", "command": ""})
+    return out
+
+
+def _work_tool(ev: dict) -> bool:
+    if ev.get("name") == "SendMessage":
+        return True
+    return ev.get("name") == "Bash" and any(r.search(ev.get("command") or "") for r in _WORK_RES)
+
+
+def wake_verdicts(wakes: list, events: list, readable: bool) -> dict:
+    """깨움마다 그 뒤 첫 응답 끝까지의 도구로 할 일 있음 · 헛깨움 · 판정 못 함을 센다."""
+    idle = unknown = 0
+    evs = sorted(events, key=lambda e: e["at"])
+    for w in wakes:
+        if not readable:
+            unknown += 1
+            continue
+        worked, ended = False, False
+        for ev in evs:
+            if ev["at"] < w:
+                continue
+            if ev["kind"] == "end":
+                ended = True
+                break
+            worked = worked or _work_tool(ev)
+        if worked:
+            continue
+        if ended:
+            idle += 1
+        else:
+            unknown += 1
+    return {"today": len(wakes), "idle": idle, "unknown": unknown}
+
+
+def parse_worktrees(porcelain: str) -> list:
+    """`git worktree list --porcelain` 글 → path · head · branch · locked · main 목록."""
+    out: List[dict] = []
+    cur: Optional[dict] = None
+    for line in porcelain.splitlines():
+        if not line.strip():
+            cur = None
+            continue
+        key, _, val = line.partition(" ")
+        if key == "worktree":
+            cur = {"path": val, "head": None, "branch": None, "locked": False, "main": not out}
+            out.append(cur)
+        elif cur is None:
+            continue
+        elif key == "HEAD":
+            cur["head"] = val
+        elif key == "branch":
+            cur["branch"] = val[len("refs/heads/"):] if val.startswith("refs/heads/") else val
+        elif key == "locked":
+            cur["locked"] = True
+    return out
+
+
+def cleanup_candidates(worktrees: list, merged: dict, dirty: set, seat_dir: str) -> list:
+    """주 worktree 아님 · 지휘 자리 아님 · 잠기지 않음 · 바뀐 파일 없음 · 머지된 PR 머리와 HEAD가 같음."""
+    return [w for w in worktrees
+            if not w.get("main") and w.get("path") != seat_dir and not w.get("locked")
+            and w.get("path") not in dirty and w.get("branch") in merged
+            and merged[w["branch"]] == w.get("head")]
+
+
+# 검사 수 — 하네스 hooks/lib/verify_busy.py와 같은 규칙(그 파일을 부르지 않고 규칙만 옮긴다)
+_VERIFY_ALWAYS = ["pnpm verify", "pnpm run verify", "npm run verify"]
+_VERIFY_TRIVIAL = {"true", "false", ":", "exit", "echo", "test", "["}
+_VERIFY_HEAD = r"(?:^|[;&|(]\s*|\s-c\s+['\"]?|/|\bnode\s+)"
+_VERIFY_HEAD_PATH = r"(?:^|[\s;&|(]|\s-c\s+['\"]?)"
+
+
+def verify_cmds_of(harness_json_text: Optional[str]) -> List[str]:
+    cmds = list(_VERIFY_ALWAYS)
+    if harness_json_text is None:
+        return cmds
+    try:
+        v = json.loads(harness_json_text).get("verify") or {}
+        groups = [m for k, m in v.items() if not k.startswith("$") and isinstance(m, dict)] or [v]
+    except (ValueError, AttributeError):
+        return cmds
+    for g in groups:
+        for k, c in g.items():
+            if not k.startswith("$") and isinstance(c, str) and c.strip() and c.strip() not in cmds:
+                cmds.append(c.strip())
+    return cmds
+
+
+def _verify_hit(text: str, cmds) -> bool:
+    return any(re.search((_VERIFY_HEAD_PATH if c.startswith("./") else _VERIFY_HEAD) + re.escape(c)
+                         + r"(?=$|[\s;&|)'\"])", text) for c in cmds)
+
+
+def verify_running(ps_rows: list, cmds: list) -> int:
+    """(pid, ppid, command) 목록에서 검사 실행 수. 조상 중 검사가 있는 줄은 세지 않는다."""
+    cmds = [c for c in cmds if c.split() and c.split()[0] not in _VERIFY_TRIVIAL]
+    parent = {pid: ppid for pid, ppid, _ in ps_rows}
+    hits = {pid for pid, _, c in ps_rows if "verify_busy.py" not in c and _verify_hit(c, cmds)}
+
+    def under_hit(pid):
+        seen, p = set(), parent.get(pid)
+        while p is not None and p not in seen:
+            if p in hits:
+                return True
+            seen.add(p)
+            p = parent.get(p)
+        return False
+
+    return sum(1 for pid in hits if not under_hit(pid))
 
 
 # ---- 지휘 입력 줄 판정 (입출력 없음) ----
