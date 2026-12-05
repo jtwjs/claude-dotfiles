@@ -1135,6 +1135,11 @@ class _Transcript(_Tally):
     def __init__(self):
         super().__init__()
         self.pos = 0
+        self.events: List[dict] = []  # 도구 부름 · 응답 끝(헛깨움 판정용)
+
+    def add(self, line) -> None:
+        super().add(line)
+        self.events.extend(transcript_events(line))
 
     def feed(self, path: str) -> None:
         size = os.path.getsize(path)
@@ -1156,6 +1161,10 @@ class _Transcript(_Tally):
                 continue
 
 
+META_TTL_MS = 60000  # 칸 메타데이터가 이 시간 뒤 사라진다(상태판이 멈추면 사이드바도 비워진다)
+META_REFRESH_S = 30  # 값이 같아도 이 간격으로 다시 보고해 TTL 안에 둔다
+
+
 class BoardLoop:
     """상태판 한 바퀴: herdr 읽기 → 판정 → 알림 · 깨우기 · 기록 → 그리기."""
 
@@ -1167,6 +1176,8 @@ class BoardLoop:
         self._gh_thread: Optional[threading.Thread] = None
         self._seen: set = set()  # 본 질문 이름표
         self._first = True  # 첫 바퀴는 이미 있던 질문으로 울리지 않는다
+        self._meta: Dict[str, Tuple[tuple, float]] = {}  # 칸 → (지난 보고 값, 보고 시각)
+        self._cleanup_sig: Optional[tuple] = None  # (경로, 종류, 이유) 같은 이유가 이어지면 한 번만 쓴다
         self.conductor = conductor
         self.timeout_min = timeout_min
         self.board = Board(conductor, timeout_s=timeout_min * 60)
@@ -1176,6 +1187,9 @@ class BoardLoop:
         self.notify_log = os.environ.get("SEAT_NOTIFY_LOG")
         self._transcripts: Dict[str, _Transcript] = {}
         self._procs: List[Tuple[str, subprocess.Popen]] = []
+        # 켤 때 이미 깨운 worktree를 다시 채운다: 다시 켜도 같은 경로로 두 번 깨우지 않는다
+        self._woken = {r.get("path") for r in _json_lines(_read_lines(self.wake_path))
+                       if r.get("kind") == "delivered" and r.get("wake") == "cleanup" and r.get("path")}
 
     # ── 알림 ──
     def _notify(self, title: str, body: str, warnings: List[str]) -> None:
@@ -1292,14 +1306,81 @@ class BoardLoop:
                 continue
         return phase_text(entries)
 
-    def _wakes_today(self, now: float) -> int:
+    def _wakes_today(self, now: float) -> List[float]:
+        """오늘(로컬 자정 뒤) 넣은 timeout 깨움 시각들. cleanup 깨움(wake 키 있음)은 빼고 센다."""
         mid = local_midnight(now)
-        n = 0
+        out = []
         for r in _json_lines(_read_lines(self.wake_path)):
             at = _epoch_of(r.get("at"))
             if r.get("kind") == "delivered" and "wake" not in r and at is not None and at >= mid:
-                n += 1
-        return n
+                out.append(at)
+        return out
+
+    def _conductor_events(self, start: Optional[dict]) -> Tuple[list, bool]:
+        """(지휘 대화 기록의 도구 · 응답 끝, 읽었나). _tokens가 이어 읽은 상태를 같이 쓴다."""
+        if not start or not isinstance(start.get("session_id"), str) or not isinstance(start.get("cwd"), str):
+            return [], False
+        path = os.path.join(_projects_dir(), project_dir(start["cwd"]), f"{start['session_id']}.jsonl")
+        tr = self._transcripts.get(path)
+        if tr is None or not os.path.exists(path):
+            return [], False
+        return tr.events, True
+
+    def _report_meta(self, pane: str, step: str, waiting: str, now: float, warnings: List[str]) -> None:
+        """사이드바 칸 메타데이터. 값이 같고 30초가 안 지났으면 다시 보고하지 않는다."""
+        value = (step, waiting)
+        last = self._meta.get(pane)
+        if last is not None and last[0] == value and now - last[1] < META_REFRESH_S:
+            return
+        try:
+            self.h("pane", "report-metadata", pane, "--source", "seat", "--token", f"step={step}",
+                   "--token", f"waiting={waiting}", "--ttl-ms", str(META_TTL_MS))
+        except HerdrError:
+            self._meta.pop(pane, None)
+            if "사이드바 보고 실패" not in warnings:
+                warnings.append("사이드바 보고 실패")
+            return
+        self._meta[pane] = (value, now)
+
+    def _wake_cleanup(self, candidates: list, conductor_status: Optional[str], now: float) -> List[dict]:
+        """새 지울 후보 하나로 지휘를 깨운다. 넣기 규칙은 timeout과 같다. 돌려줌: wake.jsonl에 쓸 줄들."""
+        new = next((c for c in candidates if c.get("path") and c["path"] not in self._woken), None)
+        if new is None:
+            return []
+        repo, path = new.get("repo"), new["path"]
+        reason = None
+        if conductor_status is None:
+            reason = "no conductor"
+        elif conductor_status not in READY_STATES:
+            reason = f"conductor {conductor_status}"
+        else:
+            try:
+                state = input_state(self.h.text("agent", "read", self.conductor, "--source", "visible",
+                                                "--format", "ansi"))
+            except HerdrError:
+                state = "unknown"
+            if state == "draft":
+                reason = "conductor typing"
+            elif state != "empty":
+                reason = "conductor input unknown"
+        base = {"at": _iso(now), "wake": "cleanup", "repo": repo, "path": path}
+        if reason is None:
+            try:
+                self.h("agent", "prompt", self.conductor, f"[seat] cleanup {repo}={_tilde(path)}")
+            except HerdrError as e:
+                reason = f"prompt failed {e.code}"
+                kind = "failed"
+            else:
+                self._woken.add(path)
+                self._cleanup_sig = None
+                return [dict(base, kind="delivered", reason="")]
+        else:
+            kind = "deferred"
+        sig = (path, kind, reason)
+        if sig == self._cleanup_sig:
+            return []
+        self._cleanup_sig = sig
+        return [dict(base, kind=kind, reason=reason)]
 
     def _write_model(self, model: dict, warnings: List[str]) -> None:
         path = os.path.join(self.state, "board.json")
@@ -1382,6 +1463,9 @@ class BoardLoop:
         conf = conductor_conf()
         self._gh_poll(conf, now)
         gh = self._gh or {}
+        if not tick.prompt_line:  # timeout과 겹치면 timeout만 넣고 cleanup은 다음 바퀴에
+            for rec in self._wake_cleanup(list(gh.get("candidates") or []), tick.conductor_status, now):
+                _append_jsonl(self.wake_path, rec)
 
         starts = [r for r in _json_lines(ledger) if r.get("kind") == "start"]
         latest = {}
@@ -1399,12 +1483,16 @@ class BoardLoop:
             if row["status"] == "blocked":
                 finn.append({"kind": "blocked", "name": name, "minutes": row["minutes"]})
             cwd = start.get("cwd")
+            phase = self._phase(cwd)
+            waiting_word = "승인 창" if row["status"] == "blocked" else ("답 대기" if row.get("waiting") else "")
+            if row.get("pane_id"):
+                self._report_meta(row["pane_id"], phase, waiting_word, now, warnings)
             tracks.append({
                 "name": name,
                 "track": start.get("track") or name,
                 "role": start.get("role"),
                 "state": row["status"],
-                "phase": self._phase(cwd),
+                "phase": phase,
                 "waiting": bool(row.get("waiting")),
                 "minutes": row["minutes"],
                 "worktree": _tilde(cwd) if isinstance(cwd, str) else None,
@@ -1418,6 +1506,8 @@ class BoardLoop:
         conductor_start = next((r for r in reversed(starts)
                                 if r.get("role") == "conductor" and r.get("name") == self.conductor), None)
         today, _ = self._tokens(conductor_start, day_start=local_midnight(now))
+        events, readable = self._conductor_events(conductor_start)
+        wakes = wake_verdicts(self._wakes_today(now), events, readable)
         cleanup = None
         if conf is not None:
             running, limit = verify_count(conf)
@@ -1426,7 +1516,7 @@ class BoardLoop:
             "at": now,
             "conductor": ({"name": self.conductor, "state": tick.conductor_status}
                           if tick.conductor_status is not None else None),
-            "wakes": {"today": self._wakes_today(now), "idle": 0, "unknown": 0},
+            "wakes": wakes,
             "output_today": today,
             "warnings": warnings,
             "repo_prefixes": [os.path.basename(r.rstrip("/")) for r in (conf or {}).get("repos") or []],
