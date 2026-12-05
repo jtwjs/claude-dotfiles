@@ -75,6 +75,12 @@
       "summary": "테스트 c3345e9 · 구현 4275b31 — up은 지휘 · 뒤 탭만, 검증은 트랙 이름의 새 탭, 구현은 같은 트랙 검증 칸 오른쪽 반, 판정 둘 통과(전체 214개). 시작 실패 닫기는 코드 리뷰로 봄: 이 명령이 만든 탭이면 tab close, 아니면 만든 칸 pane close. 2로 끝나는 길(워크스페이스 없음 · 이름 있음 · 구현인데 탭 없음)은 신뢰 값을 쓰기 전에 끝남. 구현 선택: 구현 기준 칸은 「<track>-verify」 칸이 그 탭에 있을 때만, 아니면 탭 첫 칸"
     },
     {
+      "step": 15,
+      "name": "review-fix-cleanup",
+      "status": "pending",
+      "tdd": true
+    },
+    {
       "step": 11,
       "name": "measure-viewer-tools",
       "status": "pending",
@@ -98,6 +104,18 @@
       "name": "viewer-images",
       "status": "pending",
       "tdd": true
+    }
+  ],
+  "reviews": [
+    {
+      "at": "2026-12-05T20:01:22+09:00",
+      "head": "ce20197",
+      "issues": [
+        "끝나지 않은 phase가 있는 worktree도 지울 후보가 되어 앞 PR 머지 뒤 아직 도는 트랙을 정리하라고 깨운다",
+        "후보를 찾은 뒤 넣기 전에 worktree가 바뀌어도(gh 실패로 지난 후보가 남을 때 포함) 그대로 깨운다",
+        "ps 출력에 UTF-8이 아닌 바이트가 있으면 상태판이 바퀴마다 오류로만 그려진다",
+        "스캔의 git status가 index를 다시 써 트랙의 commit과 index.lock을 다툴 수 있다"
+      ]
     }
   ]
 }
