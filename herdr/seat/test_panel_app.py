@@ -83,6 +83,8 @@ class PanelTest(unittest.TestCase):
         out = {}
         for p in paths:
             for f in sorted(Path(p).rglob("*")):
+                if "Library/Caches" in str(f):
+                    continue  # macOS 시스템 파이썬 3.9가 HOME 아래에 pycache를 쓴다(우리 쓰기 아님, 리뷰 1회차 실측)
                 out[str(f)] = (hashlib.sha256(f.read_bytes()).hexdigest(), f.stat().st_mtime_ns) if f.is_file() else "d"
         return out
 
