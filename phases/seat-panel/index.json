@@ -95,6 +95,26 @@
       "status": "completed",
       "tdd": true,
       "summary": "테스트 205cd0c · 구현 6510b33 · 기다린 시간 n분/n시간/n일(wait_age) · 하네스 릴리스 대기 = first-parent PR 수(count_first_parent)"
+    },
+    {
+      "step": 14,
+      "name": "review-fix-1",
+      "status": "pending",
+      "tdd": true,
+      "summary": "테스트 ed7c272"
+    }
+  ],
+  "reviews": [
+    {
+      "at": "2026-12-06T04:09:56+09:00",
+      "head": "6510b33",
+      "issues": [
+        "🟡 왼쪽 상태판 ⏸ 사유 · 단계 글이 제어 신호를 안 거름",
+        "🟡 꼴 틀린 Inbox 레코드 하나가 상태판 바퀴를 멈춤",
+        "🟡 첫 바퀴에 Inbox · 지휘 설정이 없으면 이미 있던 Stopped 질문 알림이 울림",
+        "🟢 테스트: 시스템 파이썬 3.9 HOME 캐시로 상태 폴더 무변경 테스트 실패(테스트 쪽 고침)",
+        "🟢 inbox.json url 꼴 검사 없음 · 잘린 줄 번호도 숫자 키로 열림(반영 안 함)"
+      ]
     }
   ]
 }
