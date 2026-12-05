@@ -67,7 +67,7 @@ herdr 0.9.5에서 확인한 사실 (이 세션이 이름 붙인 시험 세션과
 
 - `pane split --ratio r`이면 원래 칸이 r을, 새 칸이 나머지를 갖는다. 120칸 화면에서 `--ratio 0.6`이면 원래 칸 72칸 · 새 칸 48칸이었다(`pane layout`)
 - `pane report-metadata <칸> --source <ID> --token 이름=값 --ttl-ms <ms>`는 성공하면 빈 출력 · 종료 0이다. `pane get`의 `tokens`에 값이 들어간다. 한글 값도 들어간다
-- `[ui.sidebar.agents] rows`는 `$이름` 자리로 칸 메타데이터 값을 보인다(`herdr --default-config` 주석). `herdr config check`는 `rows = [["state_icon","agent","$step"],["$waiting"]]`를 통과시켰다. 실제로 그려진 모습은 못 봤다(헤드리스)
+- `[ui.sidebar.agents] rows`는 `$이름` 자리로 칸 메타데이터 값을 보인다(`herdr --default-config` 주석). `herdr config check`는 `rows = [["state_icon","agent","$step"],["$waiting"]]`를 통과시켰다. 실제로 그려진 모습은 못 봤다(헤드리스). 사람 확인(2026-12-05)에서 첫 줄에 이름과 `$step`을 같이 두면 기본 폭 26칸에서 단계가 「11...」로 잘렸다. 그래서 단계를 둘째 줄로 내렸다: `rows = [["state_icon","agent"],["$step"],["$waiting"]]`(지휘가 이 맥에서 config check · reload-config 통과, step 16)
 - `[ui] tab_bar_right`의 command 항목은 `command` · `interval_seconds` · `timeout_seconds`만 받는다. 다른 키는 설정 검사가 거부한다
 - `status_indicators`는 `dots` · `symbols` 둘이다. 틀린 값은 설정 검사가 거부한다
 - `herdr config check`는 `XDG_CONFIG_HOME` 아래 설정을 읽는다. 그래서 레포 설정을 홈에 깔지 않고 검사할 수 있다
