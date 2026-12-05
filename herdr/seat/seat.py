@@ -28,7 +28,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 STATES = ("idle", "working", "blocked", "done", "unknown")
-TIMEOUT_STATES = ("idle", "done", "blocked", "unknown")
+TIMEOUT_STATES = ("idle", "done", "unknown")  # blocked는 지휘가 못 푼다: 승인 대기 알림만(seat-fix step 1)
 READY_STATES = ("idle", "done")  # 지휘가 「쉼」
 
 
@@ -82,6 +82,7 @@ class Board:
         self._pending: Dict[str, float] = {}  # 미룬 깨우기: 키 → 그 구간 시작 시각
         self._last_written: Optional[tuple] = None  # (kind, 이름 묶음, reason)
         self._prompt_entries: List[dict] = []  # 직전 tick의 prompt_line 항목
+        self._sibling: Dict[str, Tuple[bool, Optional[float]]] = {}  # 키 → (같은 트랙 다른 칸이 working, 그친 시각)
 
     def _entries(self, keys, now: float) -> List[dict]:
         out = []
@@ -97,10 +98,12 @@ class Board:
         self._last_written = sig
         return [_record(now, kind, entries, reason)]
 
-    def tick(self, agents: list, now: float, tracks=None, waiting=None, restarts=None) -> Tick:
+    def tick(self, agents: list, now: float, tracks=None, waiting=None, restarts=None, track_of=None) -> Tick:
         """tracks: 알림 · 깨우기 대상 이름 집합. 빈 집합이면 아무도 대상이 아니고, None이면 지휘 밖 모든 칸이다.
         waiting: 열린 질문이 있는 칸 이름 집합. 그 칸의 idle · done · unknown 구간은 시간 초과로 깨우지 않는다.
-        restarts: 칸 이름 → 그 트랙 질문이 닫힌 시각. 시간 초과는 구간 시작과 닫힌 시각 중 늦은 쪽부터 잰다."""
+        restarts: 칸 이름 → 그 트랙 질문이 닫힌 시각. 시간 초과는 구간 시작과 닫힌 시각 중 늦은 쪽부터 잰다.
+        track_of: 칸 이름 → 트랙 이름. 같은 트랙의 다른 칸이 working이면 idle · done · unknown 칸은 깨우지 않고,
+        그 칸이 그친 시각부터 다시 잰다(restarts와 같은 규칙). None이면 칸끼리 보지 않는다."""
         show_waiting = waiting is not None or restarts is not None  # 둘 다 None이면 줄 꼴도 지금 그대로
         waiting = waiting or set()
         restarts = restarts or {}
@@ -108,6 +111,12 @@ class Board:
         self._prompt_entries = []
         conductor_status = None
         seen = set()
+        track_of = track_of or {}
+        busy: Dict[str, set] = {}  # 트랙 → 이 바퀴 working인 칸 키
+        for agent in agents:
+            tr = track_of.get(_key(agent))
+            if tr is not None and agent.get("name") != self.conductor and _status(agent) == "working":
+                busy.setdefault(tr, set()).add(_key(agent))
 
         for agent in agents:
             if agent.get("name") == self.conductor:
@@ -127,11 +136,19 @@ class Board:
                 t.notifications.append(("승인 대기", f"{key} 승인 창에서 기다림"))
             is_waiting = key in waiting
             restart = restarts.get(key)
+            tr = track_of.get(key)
+            sib_busy = tr is not None and bool(busy.get(tr, set()) - {key})
+            was_busy, free_at = self._sibling.get(key, (False, None))
+            if was_busy and not sib_busy:
+                free_at = now
+            self._sibling[key] = (sib_busy, free_at)
+            if free_at is not None:
+                restart = free_at if restart is None else max(restart, free_at)
             if seg.timed_out and restart is not None and seg.timed_out_at is not None and restart > seg.timed_out_at:
                 seg.timed_out = False  # 답이 시간 초과 뒤에 왔으면 답 시각부터 다시 잰다
                 seg.timed_out_at = None
             since = max(seg.start, restart) if restart is not None else seg.start
-            hold = is_waiting and status in ("idle", "done", "unknown")
+            hold = (is_waiting or sib_busy) and status in ("idle", "done", "unknown")
             if hold:
                 self._pending.pop(key, None)
             if watched and not hold and not seg.timed_out and now - since >= self.timeout_s:
@@ -142,7 +159,7 @@ class Board:
                     t.notifications.append(("시간 초과", f"{key} {status} {minutes}분째"))
                     self._pending[key] = seg.start
                 else:
-                    t.records.append(_record(now, "logged", self._entries([key], now), "working"))
+                    t.records.append(_record(now, "logged", self._entries([key], now), status))
             row = {
                 "name": agent.get("name"),
                 "pane_id": agent.get("pane_id"),
@@ -157,6 +174,7 @@ class Board:
         for key in list(self._segments):
             if key not in seen:
                 del self._segments[key]
+                self._sibling.pop(key, None)
         for key, start in list(self._pending.items()):
             seg = self._segments.get(key)
             if seg is None or seg.start != start:
@@ -1465,7 +1483,8 @@ class BoardLoop:
         opened = open_tracks(ledger)
         open_qs, waiting, restarts = self._questions(opened, warnings)
         tick = self.board.tick(agents, now, tracks={t.get("name") for t in opened},
-                               waiting=waiting, restarts=restarts)
+                               waiting=waiting, restarts=restarts,
+                               track_of={t.get("name"): t.get("track") or t.get("name") for t in opened})
         for title, body in tick.notifications:
             self._notify(title, body, warnings)
         alerts, self._seen = new_alerts(self._seen, open_qs, first=self._first)
