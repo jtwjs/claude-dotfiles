@@ -9,23 +9,23 @@
     {
       "step": 1,
       "name": "doc-list",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": ""
+      "summary": "테스트 5d6dfa1 · 구현 4459e49. 새 6개 RED 확인 뒤 통과. 가짜 mmdc를 12.2.0 옵션만 받게 바꿔 -w 버그 RED 2개 확인 뒤 --size로 고침. step 판정 262개 통과"
     },
     {
       "step": 2,
       "name": "readme-browser",
-      "status": "pending",
+      "status": "completed",
       "tdd": false,
-      "summary": "README 빠른 시작 mermaid-cli 줄 아래에 chrome-headless-shell 설치 줄"
+      "summary": "9189367. brew --prefix node · mermaid-cli로 경로 고정 없이. puppeteer browsers list로 경로가 도는 것 확인"
     },
     {
       "step": 3,
       "name": "real-env",
-      "status": "pending",
+      "status": "completed",
       "tdd": false,
-      "summary": "진짜 설계서 둘 이상으로 목록 → Enter → 상세 → Esc를 화면 출력으로 본다"
+      "summary": "진짜 설계서 둘(seat-list · exp)과 진짜 glow · mmdc로 pty에 띄움: 목록 두 줄(트랙 · 제목 · 그림 1) → Enter 상세(머리 줄 「그림 1개 · n/p로 이동」) → n → Enter로 mmdc PNG 1600x848 · kitty 신호 → Esc 목록 → ↓ Enter 둘째 상세 → Esc 목록(고른 줄 유지)"
     }
   ]
 }
