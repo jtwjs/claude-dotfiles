@@ -48,23 +48,42 @@ class SessionTest(unittest.TestCase):
 
 
 class Given_빈_세션에서_up(SessionTest):
-    def test_up은_탭_셋과_지휘_탭_칸_둘을_만든다(self):
+    def test_up은_탭_셋과_지휘_탭_칸_셋을_만든다(self):
         self.up()
         self.assertEqual([w["label"] for w in self.s.workspaces()], ["seat"])
         self.assertEqual(sorted(t["label"] for t in self.s.tabs()), sorted(["지휘", "트랙", "뒤"]))
         command_panes = self.s.panes_in("지휘")
-        self.assertEqual(len(command_panes), 2)
+        self.assertEqual(len(command_panes), 3)
         conductor = self.s.agent("conductor-seat")
         self.assertIsNotNone(conductor)
         self.assertIn(conductor["pane_id"], [p["pane_id"] for p in command_panes])
 
-    def test_seat가_이미_있으면_up은_2다(self):
+    def test_seat_up은_지휘_탭에_칸_셋을_40_60_25_75로_만든다(self):
+        r = self.up()
+        conductor = self.s.agent("conductor-seat")["pane_id"]
+        layout = self.s.herdr("pane", "layout", "--pane", conductor)["result"]["layout"]
+        area = layout["area"]
+        rects = {p["pane_id"]: p["rect"] for p in layout["panes"]}
+        self.assertEqual(len(rects), 3, layout)
+        left = rects.pop(conductor)
+        (top_id, top), (bottom_id, bottom) = sorted(rects.items(), key=lambda kv: kv[1]["y"])
+        self.assertEqual((left["x"], left["height"]), (area["x"], area["height"]), layout)
+        self.assertLessEqual(abs(left["width"] - area["width"] * 0.4), 1, layout)
+        self.assertEqual(top["x"], bottom["x"])
+        self.assertGreater(top["x"], left["x"])
+        right_h = top["height"] + bottom["height"]
+        self.assertLessEqual(abs(top["height"] - right_h * 0.25), 1, layout)
+        self.assertEqual(r.stdout.strip().splitlines()[-1],
+                         f"seat 준비: 지휘 {conductor} · 상태판 {top_id} · 보는 칸 {bottom_id}")
+
+    def test_seat가_이미_있으면_칸을_더_만들지_않는다(self):
         self.up()
         before = len(self.s.panes())
         r = self.s.seat("up", "--cwd", str(self.s.work))
         self.assertEqual(r.returncode, 2, r.stderr)
         self.assertEqual(len(self.s.workspaces()), 1)
         self.assertEqual(len(self.s.panes()), before)
+        self.assertEqual(len(self.s.panes_in("지휘")), 3)
 
     def test_up은_장부에_지휘_시작_줄을_쓴다(self):
         self.up()
