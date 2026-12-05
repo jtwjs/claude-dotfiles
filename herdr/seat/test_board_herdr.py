@@ -59,8 +59,10 @@ class BoardTest(unittest.TestCase):
         return self.s.agent("conductor-seat")["pane_id"]
 
     def board_pane(self) -> str:
+        """지휘 탭 오른쪽 위 칸(seat up이 상태판을 띄운 칸). 아래 보는 칸과 가른다."""
         cp = self.conductor_pane()
-        return next(p["pane_id"] for p in self.s.panes_in("지휘") if p["pane_id"] != cp)
+        layout = self.s.herdr("pane", "layout", "--pane", cp)["result"]["layout"]
+        return min((p for p in layout["panes"] if p["pane_id"] != cp), key=lambda p: p["rect"]["y"])["pane_id"]
 
     def board_text(self) -> str:
         return self.s.read_pane(self.board_pane())
@@ -68,6 +70,14 @@ class BoardTest(unittest.TestCase):
     def board_line(self, word):
         """상태판 글에서 word가 든 줄(없으면 None)."""
         return next((l for l in self.board_text().splitlines() if word in l), None)
+
+    def track_line(self, word):
+        """상태판 「트랙」 묶음에서 word가 든 줄(없으면 None). Finn 차례의 승인 줄과 가른다."""
+        lines = self.board_text().splitlines()
+        heads = [i for i, l in enumerate(lines) if l.strip() == "트랙"]
+        if not heads:
+            return None
+        return next((l for l in lines[heads[0] + 1:] if word in l), None)
 
     def jsonl(self, path: Path) -> list:
         return [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()] if path.exists() else []
@@ -93,10 +103,11 @@ class BoardTest(unittest.TestCase):
 class Given_트랙이_없을_때(BoardTest):
     def test_트랙이_없어도_상태판이_머리줄을_그린다(self):
         self.up(*LONG, *FAST)
-        text = self.s.wait_for(lambda: (lambda t: t if "seat 상태판" in t else "")(self.board_text()), timeout=10)
-        self.assertIn("seat 상태판", text)
-        self.assertIn("지휘 conductor-seat", text)
-        self.assertIn("시간 초과 15분", text)
+        text = self.s.wait_for(lambda: (lambda t: t if "지휘 쉼" in t else "")(self.board_text()), timeout=10)
+        self.assertTrue(text, self.board_text())
+        head = text.splitlines()[0]
+        self.assertRegex(head, r"^\d\d:\d\d · 지휘 쉼 · 깨움 0\(헛 0\)", text)
+        self.assertIn("정리 지휘 설정 없음", text)
 
 
 class Given_레포_설정(unittest.TestCase):
@@ -107,13 +118,12 @@ class Given_레포_설정(unittest.TestCase):
 
 
 class Given_대화_기록이_없는_트랙(BoardTest):
-    def test_대화_기록이_없으면_토큰_칸이_물음표다(self):
+    def test_대화_기록이_없으면_머리_줄_출력이_물음표다(self):
         self.up(*LONG, *FAST)
         self.track()
-        line = self.s.wait_for(lambda: self.board_line("alpha"), timeout=10)
+        line = self.s.wait_for(lambda: self.track_line("alpha"), timeout=10)
         self.assertIsNotNone(line, self.board_text())
-        self.assertIn("?", line)
-        self.assertIn("오늘 출력 ?", self.board_text())
+        self.assertIn("출력 ?", self.board_text().splitlines()[0])
 
 
 class Given_지휘가_일하는_중(BoardTest):
@@ -136,11 +146,11 @@ class Given_트랙_상태가_바뀔_때(BoardTest):
     def test_트랙_상태가_바뀌면_3초_안에_상태판에_보인다(self):
         self.up(*LONG)  # 기본 간격(2초)
         pane = self.track()
-        self.assertIsNotNone(self.s.wait_for(lambda: self.board_line("alpha"), timeout=10), self.board_text())
+        self.assertIsNotNone(self.s.wait_for(lambda: self.track_line("alpha"), timeout=10), self.board_text())
         self.s.report(pane, "blocked")
         t0 = time.time()
-        line = self.s.wait_for(lambda: (lambda l: l if l and "blocked" in l else None)(self.board_line("alpha")),
-                               timeout=5, interval=0.1)
+        line = self.s.wait_for(lambda: (lambda l: l if l and l.lstrip().startswith("!") else None)(
+            self.track_line("alpha")), timeout=5, interval=0.1)
         self.assertIsNotNone(line, self.board_text())
         self.assertLessEqual(time.time() - t0, 3.0)
 
@@ -153,8 +163,8 @@ class Given_트랙_상태가_바뀔_때(BoardTest):
         self.assertIn("alpha-verify", first[0]["body"])
         time.sleep(2)
         self.assertEqual(len([n for n in self.notes() if n["title"] == "승인 대기"]), 1)
-        line = self.board_line("alpha")
-        self.assertTrue(line and "승인 창" in line, self.board_text())
+        line = self.board_line("승인")
+        self.assertTrue(line and "alpha-verify" in line, self.board_text())
 
     def test_idle_시간_초과면_지휘_칸에_한_줄이_들어간다(self):
         self.up("--timeout-min", "0.05", *FAST)
@@ -239,20 +249,18 @@ class Given_트랙_상태가_바뀔_때(BoardTest):
 
 
 class Given_대화_기록이_있을_때(BoardTest):
-    def test_트랙_줄에_세션_누적_출력이_머리줄에_지휘_오늘_출력이_보인다(self):
+    def test_머리_줄에_지휘_오늘_출력이_보인다(self):
         self.up(*LONG, *FAST)
         self.track()
         now = time.time()
-        tsid = self.sid_of("alpha-verify")
-        self.transcript(tsid).write_text(asst_line("msg_T", 48_900, now, tsid) + "\n", encoding="utf-8")
         csid = self.sid_of("conductor-seat")
         mid = local_midnight(now)
         self.transcript(csid).write_text("\n".join([asst_line("msg_Y", 500_000, mid - 10, csid),
                                                     asst_line("msg_D", 412_000, max(mid, now - 5), csid)]) + "\n",
                                          encoding="utf-8")
-        line = self.s.wait_for(lambda: (lambda l: l if l and "48k" in l else None)(self.board_line("alpha")), timeout=10)
-        self.assertIsNotNone(line, self.board_text())
-        self.assertIn("오늘 출력 412k", self.board_text())
+        head = self.s.wait_for(lambda: (lambda h: h if "출력 412k" in h else None)(
+            (self.board_text().splitlines() or [""])[0]), timeout=10)
+        self.assertIsNotNone(head, self.board_text())
 
 
 if __name__ == "__main__":

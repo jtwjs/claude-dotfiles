@@ -1,0 +1,127 @@
+{
+  "project": "claude-dotfiles",
+  "phase": "seat-view",
+  "docs": "docs/seat-view-2026-12-05",
+  "after": [],
+  "steps": [
+    {
+      "step": 1,
+      "name": "question-file",
+      "status": "completed",
+      "tdd": true,
+      "summary": "테스트 83812a1 · 구현 9f6a73a — 질문 파일 코어와 ask · answer · withdraw · label, 판정 둘 통과(전체 123개, 파이썬 3.9.6 포함). 구현 선택: --option 2~3개 아니면 종료 2, label의 doc 없으면 null"
+    },
+    {
+      "step": 2,
+      "name": "board-render",
+      "status": "completed",
+      "tdd": true,
+      "summary": "테스트 a277908 · 구현 f0c1154 — 새 상태판 그리기와 단계 읽기, 판정 둘 통과(전체 140개, 3.9.6 포함), 설계서 3장 화면과 줄 순서 대조함. 구현 선택: gh 실패이고 다른 항목 0이면 「Finn 차례」만 쓰고 확인 실패 줄, 답 대기인데 단계가 -·?면 단계 자리 전체가 답 대기"
+    },
+    {
+      "step": 3,
+      "name": "board-rules",
+      "status": "completed",
+      "tdd": true,
+      "summary": "테스트 c429e5c · 구현 7ae6bf0 — 질문 대기 예외 · 새 질문 고르기 · 헛깨움 · 지울 후보 · 검사 수, 판정 둘 통과(전체 161개). 첫 전체 실행의 실패 1개는 검증 세션 커밋 5d084f4가 Ghostty 테스트를 깬 것이라 4ac862d로 고치고 다시 판정. 구현 선택: rows의 waiting 키는 두 인자 중 하나라도 줄 때만, 질문 전에 선 시간 초과는 닫힌 시각이 늦으면 다시 잼, 질문 대기 동안 미룬 깨우기 지움"
+    },
+    {
+      "step": 4,
+      "name": "seat-up-layout",
+      "status": "completed",
+      "tdd": true,
+      "summary": "테스트 a3b6257 · 구현 2279c15 — seat up 지휘 탭 세 칸, 판정 둘 통과(전체 162개, 통합 테스트 건너뜀 0). 이름 붙인 세션 실측: 120x40에서 지휘 48칸(40%) · 상태판 10줄 · 보는 칸 30줄(25:75)"
+    },
+    {
+      "step": 5,
+      "name": "cleanup-scan",
+      "status": "completed",
+      "tdd": true,
+      "summary": "테스트 c9559fd · 구현 0dc5e2b — 지휘 설정 읽기 · 머지된 worktree 찾기 · 검사 수, 판정 둘 통과(전체 176개). 실제 지휘 설정으로 한 번 돌림: 레포 4개 4.0초 · PR 0 · 후보 0 · 검사 0/2. 구현 선택: worktree list 실패 레포는 gh도 건너뜀, git status 실패는 바뀐 것으로 봄, 경로는 realpath로 비교"
+    },
+    {
+      "step": 6,
+      "name": "board-loop-questions",
+      "status": "completed",
+      "tdd": true,
+      "summary": "테스트 fa041bc · 재판정 테스트 67d8def · 구현 4336fb4 — 상태판 바퀴가 질문 · gh · 단계를 읽어 새 꼴로 그리고 board.json · bar, 판정 둘 통과(전체 187개). 재판정: 구현 세션이 test_guards 7개 실패와 격리 구멍을 알림. 테스트가 틀렸다(옛 꼴인 트랙 줄 토큰 · 「오늘 출력」을 읽음, SEAT_CONDUCTOR_CONF 없음)고 보고 테스트만 고침. 이어 읽기는 지휘 대화 기록 · 머리 줄 출력으로, 트랙 토큰 규칙은 닫음 장부 줄로 본다. 이어 읽기를 깨는 변이를 잡는 것 확인. 구현 선택: gh 조회는 뒤 스레드(이전 것이 끝났을 때만 새로, 결과는 다음 바퀴), 트랙 줄은 장부에 열린 칸만(손으로 연 claude 칸은 안 보임), cleanup.worktrees는 gh 후보 그대로, bar는 herdr 칸 밖 검사 전에 처리"
+    },
+    {
+      "step": 7,
+      "name": "board-loop-sidebar-cleanup",
+      "status": "completed",
+      "tdd": true,
+      "summary": "테스트 2e6496c · 구현 e8524ee — 칸 메타데이터(step · waiting) · 지울 worktree 깨우기 · 헛깨움 판정 · gh 실패를 모형에, 판정 둘 통과(전체 196개). 구현 전에도 통과 2개: 깨움 0 경계 지킴, gh 실패 표시(step 6이 이미 채움). 구현 선택: 다시 보고 30초 · TTL 60초 상수, 보고 실패면 그 칸 지난 값을 지워 다음 바퀴에 다시, cleanup 넣기 실패는 kind failed로 같은 이유 한 번만 쓰고 다음 바퀴에 다시, 미룸 한 번만은 (경로, 종류, 이유) 기준, 헛깨움 이벤트는 토큰 이어 읽기와 같이 모음, 깨운 집합은 켤 때 wake.jsonl에서 한 번. 알려진 한계: 지휘 대화 기록 이벤트를 메모리에 쌓고 바퀴마다 정렬(추정 문제없음, 미측정)"
+    },
+    {
+      "step": 8,
+      "name": "herdr-config",
+      "status": "completed",
+      "tdd": true,
+      "summary": "테스트 89e9df5 · 구현 8445ca3 — herdr 설정에 상태 기호 symbols · 사이드바 rows($step · $waiting) · 탭 줄 bar · 테마 terminal · 칸 테두리 이름, 판정 둘 통과(전체 204개). command 꼴: python3 \"$HOME/.config/herdr/seat/seat.py\" bar. 근거: --default-config 주석엔 셸 여부가 없어, 이름 붙인 시험 세션에 echo · $HOME command를 넣어 셸로 돌고 $HOME이 풀리는 것을 봄(herdr 0.9.5). 알려진 한계: herdr 서버 PATH에 python3가 없으면 탭 줄이 빈다(추정, 머지 뒤 실제 화면에서 확인)"
+    },
+    {
+      "step": 9,
+      "name": "herdr-skill-sync",
+      "status": "completed",
+      "tdd": true,
+      "summary": "테스트 1e27178 · 구현 53de936 — sync.sh 받기 단계가 설치된 herdr의 herdr --skill로 스킬을 만들고, export는 herdr 스킬을 건너뜀, 판정 둘 통과(전체 212개). 설치된 herdr 0.9.5 출력 첫 줄이 「---」라 실제로 쓰는 쪽 분기(구현 세션 확인, 파일은 안 씀). 레포 · 이 맥 어디에도 herdr 스킬 사본이 없어 머지 뒤 sync.sh가 처음 만든다. 구현 선택: if out=$(herdr --skill) && 첫 세 글자가 --- 꼴(set -e에서 죽지 않게), 종료 코드가 0이 아니면 출력이 맞아도 그대로 둠, 쓸 때 끝 줄바꿈 하나"
+    },
+    {
+      "step": 10,
+      "name": "track-tabs",
+      "status": "completed",
+      "tdd": true,
+      "summary": "테스트 c3345e9 · 구현 4275b31 — up은 지휘 · 뒤 탭만, 검증은 트랙 이름의 새 탭, 구현은 같은 트랙 검증 칸 오른쪽 반, 판정 둘 통과(전체 214개). 시작 실패 닫기는 코드 리뷰로 봄: 이 명령이 만든 탭이면 tab close, 아니면 만든 칸 pane close. 2로 끝나는 길(워크스페이스 없음 · 이름 있음 · 구현인데 탭 없음)은 신뢰 값을 쓰기 전에 끝남. 구현 선택: 구현 기준 칸은 「<track>-verify」 칸이 그 탭에 있을 때만, 아니면 탭 첫 칸"
+    },
+    {
+      "step": 15,
+      "name": "review-fix-cleanup",
+      "status": "completed",
+      "tdd": true,
+      "summary": "테스트 527320e · 구현 c0fe4ee — 앞 PR 리뷰 1회차 수정: 끝나지 않았거나 깨진 phase가 있는 worktree는 지울 후보가 아님, 넣기 직전 git 상태 · HEAD 다시 보기(바뀌었거나 git 실패면 미룸 worktree changed), 바깥 명령 출력은 못 읽는 바이트를 바꿈 글자로, git status는 --no-optional-locks. 판정 둘 통과(전체 220개). 리뷰 재현 셋을 고친 코드로 다시 돌림: phase 미완 · 스캔 뒤 바뀜 둘 다 깨우지 않음, ps 바이트에도 상태판 정상. 구현 선택: 다시 보기 rev-parse에도 --no-optional-locks, head 없는 지난 후보는 미룸. 설계 변경(지울 후보 조건)은 지휘 수용"
+    },
+    {
+      "step": 11,
+      "name": "measure-viewer-tools",
+      "status": "pending",
+      "tdd": false,
+      "kind": "measure"
+    },
+    {
+      "step": 12,
+      "name": "viewer-app",
+      "status": "pending",
+      "tdd": true
+    },
+    {
+      "step": 13,
+      "name": "viewer-design-glow",
+      "status": "pending",
+      "tdd": true
+    },
+    {
+      "step": 14,
+      "name": "viewer-images",
+      "status": "pending",
+      "tdd": true
+    }
+  ],
+  "reviews": [
+    {
+      "at": "2026-12-05T20:01:22+09:00",
+      "head": "ce20197",
+      "issues": [
+        "끝나지 않은 phase가 있는 worktree도 지울 후보가 되어 앞 PR 머지 뒤 아직 도는 트랙을 정리하라고 깨운다",
+        "후보를 찾은 뒤 넣기 전에 worktree가 바뀌어도(gh 실패로 지난 후보가 남을 때 포함) 그대로 깨운다",
+        "ps 출력에 UTF-8이 아닌 바이트가 있으면 상태판이 바퀴마다 오류로만 그려진다",
+        "스캔의 git status가 index를 다시 써 트랙의 commit과 index.lock을 다툴 수 있다"
+      ]
+    },
+    {
+      "at": "2026-12-05T20:14:54+09:00",
+      "head": "c0fe4ee",
+      "issues": []
+    }
+  ]
+}

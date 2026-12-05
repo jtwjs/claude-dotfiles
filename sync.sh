@@ -13,12 +13,30 @@ A="$HOME/.agents"
 CCS="$HOME/.config/ccstatusline"
 STATUS_SCRIPTS="statusline-5hr-segment.sh statusline-skill-hints.sh statusline-sdd.py statusline-session-name.sh"   # ccstatusline custom-command 가 부르는 스크립트
 EXTRA_FILES="bin/daily-hub daily-hub.json"   # 하루 마감 페이지 래퍼·설정(claude-harness scripts/daily-hub). 2026-10-18
-MY_SKILL_SKIP="synced aside-browser"   # 계정 동기화 · Aside 앱 관리 → 옮기지 않음
+MY_SKILL_SKIP="synced aside-browser herdr"   # 계정 동기화 · Aside 앱 관리 · 설치된 herdr가 정본(받기 단계가 만든다) → 옮기지 않음
 # herdr · Ghostty 설정과 지휘 자리 스크립트. 레포 → ~/.config 받기만 한다(레포가 정본, export하지 않는다).
 # ~/.config/herdr 에는 소켓 · 로그 · 세션 파일이 있어 폴더를 통째로 지우거나 덮지 않고 이 파일들만 쓴다.
 CONFIG_FILES="herdr/config.toml herdr/seat/seat.py ghostty/config.ghostty"
 
 die() { echo "✋ $*" >&2; exit 1; }
+
+# herdr 스킬은 설치된 herdr의 `herdr --skill` 출력으로 만든다(herdr를 올려도 스킬이 낡지 않게).
+# 출력이 이상하면 기존 파일을 지킨다. $C만 쓴다(테스트가 이 함수만 떼어 C=<임시>로 돈다).
+# >>> herdr-skill
+herdr_skill() {
+  if ! command -v herdr >/dev/null 2>&1; then
+    echo "ℹ️ herdr가 없어 herdr 스킬을 건너뛴다"
+    return 0
+  fi
+  local out
+  if out="$(herdr --skill 2>/dev/null)" && [ "${out:0:3}" = "---" ]; then
+    mkdir -p "$C/skills/herdr"
+    printf '%s\n' "$out" > "$C/skills/herdr/SKILL.md"
+  else
+    echo "⚠️ herdr --skill 출력이 이상해 herdr 스킬을 그대로 둔다"
+  fi
+}
+# <<< herdr-skill
 
 # ── 1. 도구 확인 ─────────────────────────────────────────────
 missing=()
@@ -250,6 +268,7 @@ for d in "$REPO"/agents/skills/*/; do
   rm -rf "$A/skills/$n" && cp -R "${d%/}" "$A/skills/$n"
   [ -e "$C/skills/$n" ] || ln -s "../../.agents/skills/$n" "$C/skills/$n"   # 이미 실폴더면 그쪽이 정본
 done
+herdr_skill
 [ -f "$REPO/agents/skill-lock.json" ] && cp "$REPO/agents/skill-lock.json" "$A/.skill-lock.json"
 
 while IFS=$'\t' read -r name cfg; do

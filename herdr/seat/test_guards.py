@@ -25,7 +25,8 @@ SID = "00000000-0000-0000-0000-0000000000a1"
 CSID = "00000000-0000-0000-0000-0000000000c1"
 CWD = "/tmp/fake/wt-alpha"
 CCWD = "/tmp/fake/conductor"
-ENV_KEYS = ("SEAT_STATE_DIR", "SEAT_CLAUDE_PROJECTS", "SEAT_NOTIFY_LOG", "SEAT_CLAUDE_JSON", "PATH")
+ENV_KEYS = ("SEAT_STATE_DIR", "SEAT_CLAUDE_PROJECTS", "SEAT_NOTIFY_LOG", "SEAT_CLAUDE_JSON", "SEAT_CONDUCTOR_CONF",
+            "PATH")
 
 
 def utc(epoch: float) -> str:
@@ -86,6 +87,8 @@ class GuardTest(unittest.TestCase):
         os.environ["SEAT_CLAUDE_PROJECTS"] = str(self.projects)
         os.environ["SEAT_NOTIFY_LOG"] = str(self.root / "notify.jsonl")
         os.environ["SEAT_CLAUDE_JSON"] = str(self.root / "claude.json")
+        # 없는 파일 → 지휘 설정 없음. 이게 없으면 BoardLoop가 사용자 지휘 설정을 읽고 진짜 gh를 부른다
+        os.environ["SEAT_CONDUCTOR_CONF"] = str(self.root / "conductor.json")
 
     def _restore_env(self):
         for k, v in self._env.items():
@@ -117,13 +120,14 @@ class GuardTest(unittest.TestCase):
         h = FakeHerdr(agents)
         return h, seat.BoardLoop(h, "conductor", 15)
 
-    def track_tokens(self, text: str) -> str:
-        line = next((l for l in text.splitlines() if " 검증 " in l), None)
-        self.assertIsNotNone(line, text)
-        return line.split()[-1]
+    def conductor_start(self):
+        """지휘 장부 줄. 바퀴마다 이어 읽는 대화 기록은 지휘 것이다(트랙 것은 트랙을 닫을 때 한 번 읽는다)."""
+        return self.ledger_start(name="conductor", role="conductor", sid=CSID, cwd=CCWD)
 
     def today(self, text: str) -> str:
-        m = re.search(r"오늘 출력 (\S+)", text)
+        """머리 줄(첫 줄)의 지휘 오늘 출력."""
+        head = text.splitlines()[0] if text else ""
+        m = re.search(r"(?:^| · )출력 (\S+)", head)
         self.assertIsNotNone(m, text)
         return m.group(1)
 
@@ -164,25 +168,25 @@ class Given_장부에_없는_칸(GuardTest):
 
 class Given_예상_밖_입력(GuardTest):
     def test_대화_기록_끝_줄이_반쯤_써져도_상태판이_계속_돈다(self):
-        self.ledger_start()
-        p = self.transcript()
+        self.conductor_start()
+        p = self.transcript(CSID, CCWD)
         half = '{"type":"user","message":"한'.encode("utf-8")[:-1]  # 한글 3바이트 중 2바이트만 써진 순간
         self.write(p, (asst("m1", 777, B - 60) + "\n").encode("utf-8") + half)
-        h, loop = self.loop([cond(), ag("a-verify", "working", "w1:p2")])
+        h, loop = self.loop([cond()])
         text = loop.once(B)
-        self.assertEqual(self.track_tokens(text), "777")
+        self.assertEqual(self.today(text), "777")
         self.write(p, '한"}\n'.encode("utf-8")[2:] + (asst("m2", 100, B - 30) + "\n").encode("utf-8"))
-        self.assertEqual(self.track_tokens(loop.once(B + 2)), "877")
+        self.assertEqual(self.today(loop.once(B + 2)), "877")
 
     def test_줄바꿈이_없는_끝_줄은_완성될_때까지_세지_않는다(self):
-        self.ledger_start()
-        p = self.transcript()
+        self.conductor_start()
+        p = self.transcript(CSID, CCWD)
         line2 = asst("m2", 40, B - 30)
         self.write(p, (asst("m1", 300, B - 60) + "\n" + line2[:25]).encode("utf-8"))
-        h, loop = self.loop([cond(), ag("a-verify", "working", "w1:p2")])
-        self.assertEqual(self.track_tokens(loop.once(B)), "300")
+        h, loop = self.loop([cond()])
+        self.assertEqual(self.today(loop.once(B)), "300")
         self.write(p, (line2[25:] + "\n").encode("utf-8"))
-        self.assertEqual(self.track_tokens(loop.once(B + 2)), "340")
+        self.assertEqual(self.today(loop.once(B + 2)), "340")
 
     def test_herdr가_뜻밖의_꼴을_돌려줘도_상태판이_계속_돈다(self):
         self.ledger_start()
@@ -212,34 +216,34 @@ class Given_예상_밖_입력(GuardTest):
 
 class Given_대화_기록이_늘어날_때(GuardTest):
     def test_이미_읽은_대화_기록_줄은_다시_읽지_않는다(self):
-        self.ledger_start()
-        p = self.transcript()
+        self.conductor_start()
+        p = self.transcript(CSID, CCWD)
         self.write(p, (asst("m1", 500, B - 60) + "\n" + asst("m2", 200, B - 50) + "\n").encode("utf-8"), "wb")
-        h, loop = self.loop([cond(), ag("a-verify", "working", "w1:p2")])
-        self.assertEqual(self.track_tokens(loop.once(B)), "700")
+        h, loop = self.loop([cond()])
+        self.assertEqual(self.today(loop.once(B)), "700")
         # 이미 읽은 첫 줄을 같은 길이로 바꾸고(500 → 900) 새 줄을 덧붙인다. 이어 읽으면 바뀐 줄은 다시 안 읽는다
         data = p.read_bytes().replace(b'"output_tokens": 500', b'"output_tokens": 900', 1)
         self.write(p, data, "wb")
         self.write(p, (asst("m3", 3, B - 10) + "\n").encode("utf-8"))
-        self.assertEqual(self.track_tokens(loop.once(B + 2)), "703")
+        self.assertEqual(self.today(loop.once(B + 2)), "703")
 
     def test_대화_기록이_줄어들면_처음부터_다시_읽는다(self):
-        self.ledger_start()
-        p = self.transcript()
+        self.conductor_start()
+        p = self.transcript(CSID, CCWD)
         self.write(p, (asst("m1", 500, B - 60) + "\n" + asst("m2", 200, B - 50) + "\n").encode("utf-8"), "wb")
-        h, loop = self.loop([cond(), ag("a-verify", "working", "w1:p2")])
-        self.assertEqual(self.track_tokens(loop.once(B)), "700")
+        h, loop = self.loop([cond()])
+        self.assertEqual(self.today(loop.once(B)), "700")
         self.write(p, (asst("m9", 42, B - 5) + "\n").encode("utf-8"), "wb")
-        self.assertEqual(self.track_tokens(loop.once(B + 2)), "42")
+        self.assertEqual(self.today(loop.once(B + 2)), "42")
 
     def test_이어_읽어도_같은_응답_id는_한_번만_센다(self):
-        self.ledger_start()
-        p = self.transcript()
+        self.conductor_start()
+        p = self.transcript(CSID, CCWD)
         self.write(p, (asst("m1", 50, B - 60) + "\n").encode("utf-8"), "wb")
-        h, loop = self.loop([cond(), ag("a-verify", "working", "w1:p2")])
-        self.assertEqual(self.track_tokens(loop.once(B)), "50")
+        h, loop = self.loop([cond()])
+        self.assertEqual(self.today(loop.once(B)), "50")
         self.write(p, (asst("m1", 50, B - 59) + "\n").encode("utf-8"))  # 한 응답이 여러 줄로 남는다
-        self.assertEqual(self.track_tokens(loop.once(B + 2)), "50")
+        self.assertEqual(self.today(loop.once(B + 2)), "50")
 
     def test_이어_읽어도_지휘_오늘_출력은_자정_뒤_응답만_센다(self):
         now = seat.local_midnight(B) + 120
@@ -360,7 +364,7 @@ class Given_토큰_세기_한_벌(GuardTest):
         lines = [raw_asst(50, B - 20, id=7), raw_asst(60, B - 10, id=7)]
         self.assertEqual(seat.output_tokens(lines), (110, float(B - 10)))
 
-    def test_상태판의_트랙_출력은_output_tokens와_같은_규칙으로_센다(self):
+    def test_트랙을_닫을_때_장부의_출력은_output_tokens와_같은_규칙으로_센다(self):
         lines = [
             asst("m1", 100, B - 100), asst("m1", 120, B - 90),  # 같은 문자열 id → 가장 큰 값 하나
             raw_asst(30, B - 80), raw_asst(40, B - 70),  # id 없음 → 각각
@@ -372,8 +376,13 @@ class Given_토큰_세기_한_벌(GuardTest):
         self.ledger_start()
         self.write(self.transcript(), ("\n".join(lines) + "\n").encode("utf-8"), mode="wb")
         h, loop = self.loop([cond(), ag("a-verify", "working", "w1:p2")])
-        board = self.track_tokens(loop.once(B))
-        self.assertEqual((board, str(seat.output_tokens(lines)[0])), ("300", "300"))
+        loop.once(B)
+        h.agents = [cond()]  # 칸이 닫혔다 → 장부에 닫음 줄
+        loop.once(B + 2)
+        closes = [json.loads(l) for l in (self.state / "tracks.jsonl").read_text(encoding="utf-8").splitlines()
+                  if '"close"' in l]
+        self.assertEqual([c["name"] for c in closes], ["a-verify"], closes)
+        self.assertEqual((closes[0]["output_tokens"], seat.output_tokens(lines)[0]), (300, 300))
 
 
 # ── Step 10: 장부 · agent 목록이 깨졌을 때 (리뷰 2회차) ────────────
