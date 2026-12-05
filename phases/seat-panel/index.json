@@ -28,15 +28,16 @@
     {
       "step": 4,
       "name": "inbox-read",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 256cdaf"
+      "summary": "테스트 256cdaf · 구현 9c43afc · 테스트 준비 고침 d79973a(검증 쪽 빈칸: 새 SEAT_INBOX_DIR를 격리 준비에 안 넣음) · Inbox 자료 읽기"
     },
     {
       "step": 5,
       "name": "thread-link",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 ff0a319"
     },
     {
       "step": 6,
