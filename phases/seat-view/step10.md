@@ -1,38 +1,55 @@
-# Step 10: measure-viewer-tools
+# Step 10: track-tabs
 
-> 뒤 단계 PR의 첫 step. 코드 변경이 없는 측정 step이다(`kind: "measure"`). 🔴 검증 세션이 돈다(구현 세션에 넘기지 않는다). glow · librsvg 설치는 사람 승인이 먼저다.
+> 앞 단계 PR의 마지막 step(승인 뒤 더한 범위). 트랙마다 탭 하나를 만들고, 그 탭에 검증 왼쪽 · 구현 오른쪽 반으로 띄운다. 이미 열린 칸은 옮기지 않는다.
 
 ## 읽어야 할 파일
 
-- docs/seat-view-2026-12-05/DESIGN-DOC.md — 「우리 칸」 가정(glow 파이프 색 · rsvg-convert 한글 · Kitty 칸 수 지정) · 비기능 수치(glow · SVG 변환 미측정), 「4. 고른 안과 버린 안」 glow-invocation
-- docs/seat-view-2026-12-05/ARCHITECTURE.md — 「ADR 문턱을 못 넘은 기술 결정」 Kitty 그림 크기
+- CLAUDE.md, docs/seat-view-2026-12-05/{PRD,ARCHITECTURE,ADR}.md — 설계서 「4. 고른 안과 버린 안」 impl-pane-tab · 「9. 열린 질문」 9번, ADR-002 결정 「구현 칸」, ARCHITECTURE 「ADR 문턱을 못 넘은 기술 결정」 트랙 탭 줄
+- `herdr/seat/seat.py` — `TAB_COMMAND` · `TAB_TRACK` · `TAB_BACK` · `ROLE_TAB` · `cmd_up` · `cmd_track` · `track` 인자 검사(`a.role not in ROLE_TAB`)
+- 테스트: `herdr/seat/test_up_track_herdr.py` (검증 세션이 먼저 커밋한다. 「트랙」 · 「뒤」 탭 기대를 트랙 탭 기대로 바꾼다)
 
 ## 의도
 
-- 채우는 수용 조건: 없음(측정). step 11~13의 가정을 실측으로 바꾼다 — 틀리면 뒤 step을 짜기 전에 멈춘다
+- 채우는 수용 조건: AC-30 — 트랙이 여럿이어도 트랙마다 탭 하나에 검증 왼쪽 · 구현 오른쪽 반으로 뜬다. 「뒤」 탭은 사용자 셸 자리로 남는다
 
 ## 작업
 
-0. 지휘에 설치 명령 두 줄(`brew install glow` · `brew install librsvg`)을 보고하고, 사람 승인을 받은 뒤에만 깐다. 승인 전에는 아래를 돌리지 않는다
-1. glow 파이프 색: `printf '# 제목\n\n**굵게** 한글\n\n| 머리 | 값 |\n|---|---|\n| 가 | 나 |\n' | glow -s dark -w 40 - | od -c | head -20` — 출력에 `033 [`가 있으면 색이 남는다. 없으면 `CLICOLOR_FORCE=1`을 붙여 다시
-2. glow 너비: 같은 입력을 `-w 40`으로 내고 각 줄의 보이는 글자 너비(ANSI를 뺀, 한글 2칸)의 최댓값을 잰다. 40을 넘는 줄이 있는지
-3. glow 시간: `time glow -s dark -w 54 - < docs/seat-view-2026-12-05/DESIGN-DOC.md > /dev/null` 3번, 중앙값
-4. rsvg-convert 한글: 스크래치 폴더에 한글 글자가 든 SVG를 만들어 `rsvg-convert -w 1600 -o <스크래치>/k.png <스크래치>/k.svg` → PNG를 Read로 열어 한글이 네모로 깨지지 않았는지 눈으로 본다. 시간도 잰다
-5. Kitty 칸 수: 이름 붙인 herdr 시험 세션 칸에서 4의 PNG를 `c=` · `r=`를 주어 그리는 짧은 스크립트(스크래치, 레포에 두지 않음)로 띄우고, 사람이 보이는지 확인할 수 있게 지휘에 알린다. 확인이 오지 않으면 「미확인」으로 적는다. 끝나면 시험 세션을 치운다
-- 결과를 summary에 명령(백틱)과 숫자로 남긴다. 미측정이 남으면 이유를 적는다
+`cmd_up` · `cmd_track`과 탭 상수만 고친다. 🔴 파이썬 3.9 호환, 표준 라이브러리만.
+
+1. `cmd_up`: 탭은 지휘 · 뒤 둘만 만든다(「트랙」 탭을 만들지 않는다). 칸 배치 · 끝 줄은 step 4 그대로
+2. `cmd_track`: 트랙 탭 = seat 워크스페이스에서 라벨이 `a.track`과 같은 탭
+   - seat 워크스페이스가 없으면 칸을 만들지 않고 2(「seat 워크스페이스가 없다. seat up을 먼저 부른다」)
+   - 이름이 이미 있으면 지금처럼 2. 이 검사는 탭을 만들기 전에 한다
+   - verify, 트랙 탭 없음: `tab create --workspace <ws> --label <track> --cwd <cwd> --no-focus` → 돌려받은 `root_pane`에 에이전트를 띄운다(칸을 더 나누지 않는다)
+   - verify, 트랙 탭 있음: 그 탭 칸으로 지금 나누기 규칙(칸 수가 홀수면 오른쪽, 짝수면 아래)을 쓴다. 자리를 맞추지 않는다(다시 연 검증, 드문 일)
+   - impl, 트랙 탭 있음: 같은 트랙 검증 에이전트(`<track>-verify`)의 칸이 그 탭에 있으면 그 칸을, 없으면 탭의 첫 칸을 `pane split <칸> --direction right --ratio 0.5 --cwd <cwd> --no-focus`로 나눠 새 칸(오른쪽)에 띄운다
+   - impl, 트랙 탭 없음: 칸 · 탭을 만들지 않고 2(「「<track>」 탭이 없다. 검증을 먼저 띄운다」)
+   - 시작 실패(`agent_not_ready` 밖): 이 명령이 탭을 만들었으면 `tab close`로 탭을, 아니면 만든 칸을 닫는다. 그 밖(신뢰 · 장부 · 프롬프트 · 반환 코드)은 지금 그대로
+3. `TAB_TRACK` · `ROLE_TAB`을 지운다. 역할 검사는 역할 목록(`verify` · `impl`)으로 한다
+- 이미 열린 칸은 옮기지 않는다. 지금 seat 워크스페이스의 「트랙」 탭은 그대로 두고, 새 트랙은 새 탭에 뜬다
 
 ## Acceptance Criteria
 
-- 코드 변경 0(이 step 커밋은 `phases/seat-view/index.json` summary뿐)
-- 판정: 1~4 결과가 summary에 있다. 1에서 두 방법 다 색이 없거나, 4에서 한글이 깨지면 step 11~13을 시작하지 않고 지휘에 보고한다(설계서 가정이 틀림)
+- `.claude/harness.json`의 `verify.lint` 통과
+- `verify.test` 통과(이름 붙인 헤드리스 세션, herdr · cc가 없으면 건너뜀)
+- 엣지 5축(`herdr/seat/test_up_track_herdr.py`):
+  - 빈 값·경계: `test_검증은_트랙_이름의_새_탭에_칸_하나로_뜬다`
+  - 비정상 입력: `test_검증_탭이_없으면_구현은_칸을_만들지_않고_2다`
+  - 실패 경로: 해당 없음: 시작 실패를 시험 세션에서 일으킬 수단이 없다. 만든 탭 · 칸 닫기는 코드 리뷰로 본다(검증 칸은 새 탭의 유일한 칸이라 닫으면 탭도 사라진다, herdr 실측)
+  - 상태 전이: `test_트랙이_둘이면_탭이_둘이고_연_순서로_붙는다` · `test_이미_있는_이름이면_2다`(탭 수도 그대로)
+  - 동시성: 해당 없음: 지휘가 트랙을 한 번에 하나씩 연다
+  - 그 밖: `test_up은_지휘와_뒤_탭만_만든다` · `test_구현은_같은_트랙_탭의_검증_칸_오른쪽_반에_뜬다`
+- 판정: `pane layout`으로 검증 칸이 왼쪽(x가 탭 왼쪽 끝), 구현 칸 너비가 탭 너비의 반(±1칸), 두 칸 높이가 탭 높이와 같다
 
 ## 검증 절차
 
-1. summary의 각 측정이 명령 · 결과 · 확신도(확인함 · 추정 · 모름)를 갖췄는지 본다.
-2. 가정이 틀렸으면 설계서 「9. 열린 질문」에 올려 지휘에 보고하고 멈춘다.
+1. 위 AC 명령을 실제 실행한다.
+2. 이름 붙인 세션에서 트랙 둘을 열어 탭 목록 · `pane layout` 숫자를 summary에 남긴다.
+3. 결과는 검증 세션이 판정 스크립트 뒤 `phases/seat-view/index.json`에 적는다.
 
 ## 금지사항
 
-- hook 우회(`--no-verify`) · 레포 파일 변경 · 시제품 코드를 레포에 남기기 금지.
-- 사람 승인 없이 brew 설치 금지.
-- 🔴 사용자 herdr 기본 세션 · 실제 지휘 · 상태판 칸에 그림 신호나 키를 보내지 않는다. 시험은 이름 붙인 세션에서만 한다.
+- hook 우회(`--no-verify`) · 자동 생성물 직접 수정 · 요청 범위 밖 수정 · **테스트 파일 수정** 금지.
+- 쌓기만 하는 기록(`docs/`의 설계 · ADR 본문 · `phases/*/`)은 고치지 않는다.
+- `~/.claude` 아래(대화 기록 · 원장 · 설정)를 읽지 않는다.
+- 🔴 사용자 herdr 기본 세션 · 실제 지휘 · 상태판 칸에 명령을 보내지 않는다. 지금 열린 칸을 옮기지 않는다. 손으로 돌려 볼 때는 이름 붙인 세션에만 보내고 끝나면 치운다.

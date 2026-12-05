@@ -64,25 +64,31 @@
     },
     {
       "step": 10,
+      "name": "track-tabs",
+      "status": "pending",
+      "tdd": true
+    },
+    {
+      "step": 11,
       "name": "measure-viewer-tools",
       "status": "pending",
       "tdd": false,
       "kind": "measure"
     },
     {
-      "step": 11,
+      "step": 12,
       "name": "viewer-app",
       "status": "pending",
       "tdd": true
     },
     {
-      "step": 12,
+      "step": 13,
       "name": "viewer-design-glow",
       "status": "pending",
       "tdd": true
     },
     {
-      "step": 13,
+      "step": 14,
       "name": "viewer-images",
       "status": "pending",
       "tdd": true

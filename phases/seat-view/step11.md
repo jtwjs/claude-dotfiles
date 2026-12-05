@@ -1,61 +1,38 @@
-# Step 11: viewer-app
+# Step 11: measure-viewer-tools
 
-> 뒤 단계 PR. 보는 칸 앱의 틀(직접 그리는 화면 · 탭 둘 · Finn 차례 목록 · 근거로 가기)을 만든다. 설계서 글은 이 step에서는 원문 그대로 보이고, glow는 step 12, 그림은 step 13.
+> 뒤 단계 PR의 첫 step. 코드 변경이 없는 측정 step이다(`kind: "measure"`). 🔴 검증 세션이 돈다(구현 세션에 넘기지 않는다). glow · librsvg 설치는 사람 승인이 먼저다.
 
 ## 읽어야 할 파일
 
-- CLAUDE.md, docs/seat-view-2026-12-05/{PRD,ARCHITECTURE,ADR}.md — ADR-002 「결정」 보는 칸 화면, ARCHITECTURE 「불변 규칙」(보는 칸은 쓰지 않음 · 끝날 때 터미널 되돌림) · 「ADR 문턱을 못 넘은 기술 결정」 보는 칸 키 · 「새」 표시 · 설계서 탭이 여는 문서, 설계서 「3. 전체 구조」 보는 칸 화면 모양 · 「10. 상세 설계」 보는 칸
-- `herdr/seat/seat.py` — `display_width` · `_fit` · Step 1 `questions_state` · `open_questions` · Step 6 `board.json` 꼴 · `cmd_up`
-- 테스트: `herdr/seat/test_view_app.py` · `herdr/seat/test_support.py`(pty로 `seat.py view` 띄우기 도우미) (검증 세션이 먼저 커밋한다)
+- docs/seat-view-2026-12-05/DESIGN-DOC.md — 「우리 칸」 가정(glow 파이프 색 · rsvg-convert 한글 · Kitty 칸 수 지정) · 비기능 수치(glow · SVG 변환 미측정), 「4. 고른 안과 버린 안」 glow-invocation
+- docs/seat-view-2026-12-05/ARCHITECTURE.md — 「ADR 문턱을 못 넘은 기술 결정」 Kitty 그림 크기
 
 ## 의도
 
-- 채우는 수용 조건: AC-16 · AC-17 · AC-18 · AC-20 — 사용자가 지휘 탭 안에서 질문의 선택지 · 추천 · 이유를 보고 근거 설계서로 가며, 보는 칸은 아무 파일도 바꾸지 않는다
+- 채우는 수용 조건: 없음(측정). step 12~14의 가정을 실측으로 바꾼다 — 틀리면 뒤 step을 짜기 전에 멈춘다
 
 ## 작업
 
-🔴 파이썬 3.9 호환, 표준 라이브러리만. curses를 쓰지 않는다(ADR-002 결정 9).
-
-1. 하위 명령 `view` (herdr를 부르지 않는다 — `main`의 herdr 칸 밖 검사보다 먼저 처리)
-   - stdin이 터미널이면 `termios` · `tty`로 원시 모드, 대체 화면(`ESC [?1049h`), 커서 숨김. 🔴 끝날 때(q · 예외 · Ctrl-C · SIGTERM) 모두 되돌린다(`try/finally`)
-   - 1초마다(또는 키가 오면) `<상태 폴더>/board.json` · `questions.jsonl`의 수정 시각을 보고 바뀌었으면 다시 읽어 그린다. `SIGWINCH`면 다시 그린다
-   - 그리기: 화면 맨 위(`ESC [H`)부터 줄마다 `ESC [2K` + 글 + `ESC [0m`. 줄은 칸 너비에서 자르고 `…`
-2. 「Finn 차례」 탭
-   - 첫 줄: `[Finn 차례]  설계서` (고른 탭을 `[ ]`로) + 오른쪽에 `Tab 바꿈 · Enter 근거`(넓으면)
-   - 목록 = `board.json`의 `finn`. 순서: 트랙을 멈추는 질문 → 다른 질문 → 승인 → PR. 고른 줄 앞에 `●`, 질문에는 이름표 · (멈춤이면 `⛔`) · 짧은 트랙 · 제목
-   - 「새」: 보는 칸이 켜진 뒤 목록에 처음 들어왔고 아직 고른 적 없는 질문 줄 끝에 `새`
-   - 가로줄 아래에 고른 항목 자세히: 질문이면 질문 파일에서 그 이름표의 제목 · 선택지(키 · 글, 추천에 `← 추천`) · `이유: …` · `답: 지휘 채팅에 「F2 A」`. 승인 · PR이면 이름 · 몇 분째 / 레포 · 번호 · 제목
-   - `board.json`이 없으면 `상태판 기록 없음`, 오래됐으면(10초) 첫 줄에 `상태판 n분 전`
-3. 「설계서」 탭
-   - 첫 줄: ` Finn 차례  [설계서]  <트랙> <파일 이름>`
-   - 여는 문서: 질문에서 Enter로 왔으면 그 질문의 `doc`(`~`를 홈으로). 아니면 `board.json` `tracks[].worktree`의 `docs/*/DESIGN-DOC.md` 중 가장 늦게 고친 것. ← →로 열린 트랙 설계서를 바꾼다
-   - 이 step에서는 원문 줄을 그대로 보인다(step 12가 glow로 바꾼다). ↑↓ · PgUp PgDn · 빈칸으로 넘긴다
-   - 질문에 `doc`이 없거나 파일이 없으면 Enter에 `근거 설계서 없음` 한 줄. 열린 트랙에 설계서가 없으면 `열린 트랙 설계서 없음`
-4. 키: Tab 탭 바꿈 · ↑↓(j k) 고르기 · 넘기기 · Enter 근거 · Esc 돌아가기 · q 끝
-5. `cmd_up`: 아래 칸(step 4의 보는 칸)에 `seat.py view`를 띄운다(`pane run`). 끝 줄은 그대로
-- 🔴 보는 칸은 어떤 파일에도 쓰지 않는다(질문 파일 · 설계서 · `board.json` · 상태 폴더 포함). 이 step은 캐시도 만들지 않는다
+0. 지휘에 설치 명령 두 줄(`brew install glow` · `brew install librsvg`)을 보고하고, 사람 승인을 받은 뒤에만 깐다. 승인 전에는 아래를 돌리지 않는다
+1. glow 파이프 색: `printf '# 제목\n\n**굵게** 한글\n\n| 머리 | 값 |\n|---|---|\n| 가 | 나 |\n' | glow -s dark -w 40 - | od -c | head -20` — 출력에 `033 [`가 있으면 색이 남는다. 없으면 `CLICOLOR_FORCE=1`을 붙여 다시
+2. glow 너비: 같은 입력을 `-w 40`으로 내고 각 줄의 보이는 글자 너비(ANSI를 뺀, 한글 2칸)의 최댓값을 잰다. 40을 넘는 줄이 있는지
+3. glow 시간: `time glow -s dark -w 54 - < docs/seat-view-2026-12-05/DESIGN-DOC.md > /dev/null` 3번, 중앙값
+4. rsvg-convert 한글: 스크래치 폴더에 한글 글자가 든 SVG를 만들어 `rsvg-convert -w 1600 -o <스크래치>/k.png <스크래치>/k.svg` → PNG를 Read로 열어 한글이 네모로 깨지지 않았는지 눈으로 본다. 시간도 잰다
+5. Kitty 칸 수: 이름 붙인 herdr 시험 세션 칸에서 4의 PNG를 `c=` · `r=`를 주어 그리는 짧은 스크립트(스크래치, 레포에 두지 않음)로 띄우고, 사람이 보이는지 확인할 수 있게 지휘에 알린다. 확인이 오지 않으면 「미확인」으로 적는다. 끝나면 시험 세션을 치운다
+- 결과를 summary에 명령(백틱)과 숫자로 남긴다. 미측정이 남으면 이유를 적는다
 
 ## Acceptance Criteria
 
-- `.claude/harness.json`의 `verify.lint` 통과
-- `verify.test` 통과(pty 테스트, 통합 부분은 herdr가 없으면 건너뜀)
-- 엣지 5축(`herdr/seat/test_view_app.py`):
-  - 빈 값·경계: `test_board_json이_없으면_상태판_기록_없음을_보인다` · `test_열린_트랙에_설계서가_없으면_없음을_보인다`
-  - 비정상 입력: `test_질문에_설계서_경로가_없으면_Enter에_근거_설계서_없음이다`
-  - 실패 경로: `test_보는_칸이_끝나면_터미널_모드와_대체_화면을_되돌린다`
-  - 상태 전이: `test_Tab을_누르면_Finn_차례와_설계서_탭이_바뀐다` · `test_질문을_고르고_Enter면_그_질문의_설계서가_열린다` · `test_새로_들어온_질문에_새_표시가_있다`
-  - 동시성: `test_보는_칸이_도는_동안_질문_파일에_줄이_붙어도_다시_읽는다`
-  - 그 밖: `test_트랙을_멈춘_질문이_맨_위이고_고르면_선택지_추천_이유가_펼쳐진다` · `test_어떤_키를_눌러도_질문_파일과_설계서가_그대로다` · `test_seat_up이_아래_칸에_보는_칸을_띄운다`
+- 코드 변경 0(이 step 커밋은 `phases/seat-view/index.json` summary뿐)
+- 판정: 1~4 결과가 summary에 있다. 1에서 두 방법 다 색이 없거나, 4에서 한글이 깨지면 step 12~14을 시작하지 않고 지휘에 보고한다(설계서 가정이 틀림)
 
 ## 검증 절차
 
-1. 위 AC 명령을 실제 실행한다.
-2. 이름 붙인 세션에서 보는 칸 화면을 `pane read`로 떠서 summary에 첫 줄을 남긴다.
-3. 결과는 검증 세션이 판정 스크립트 뒤 `phases/seat-view/index.json`에 적는다.
+1. summary의 각 측정이 명령 · 결과 · 확신도(확인함 · 추정 · 모름)를 갖췄는지 본다.
+2. 가정이 틀렸으면 설계서 「9. 열린 질문」에 올려 지휘에 보고하고 멈춘다.
 
 ## 금지사항
 
-- hook 우회(`--no-verify`) · 자동 생성물 직접 수정 · 요청 범위 밖 수정 · **테스트 파일 수정** 금지.
-- 쌓기만 하는 기록(`docs/`의 설계 · ADR 본문 · `phases/*/`)은 고치지 않는다.
-- `~/.claude` 아래를 읽지 않는다. 손으로 돌려 볼 때도 `SEAT_STATE_DIR`를 임시 경로로 둔다.
-- 🔴 사용자 herdr 기본 세션 · 실제 지휘 · 상태판 칸에 키나 명령을 보내지 않는다.
+- hook 우회(`--no-verify`) · 레포 파일 변경 · 시제품 코드를 레포에 남기기 금지.
+- 사람 승인 없이 brew 설치 금지.
+- 🔴 사용자 herdr 기본 세션 · 실제 지휘 · 상태판 칸에 그림 신호나 키를 보내지 않는다. 시험은 이름 붙인 세션에서만 한다.

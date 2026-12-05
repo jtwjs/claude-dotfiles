@@ -1,6 +1,6 @@
 # Step 9: herdr-skill-sync
 
-> 앞 단계 PR의 마지막 step. `sync.sh`의 herdr 스킬 부분만 고친다(이 트랙이 맡은 `sync.sh` 범위).
+> 앞 단계 PR. `sync.sh`의 herdr 스킬 부분만 고친다(이 트랙이 맡은 `sync.sh` 범위).
 
 ## 읽어야 할 파일
 

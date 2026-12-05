@@ -20,6 +20,8 @@
 - `[ui]`: `status_indicators = "symbols"` · `tab_bar_right = [{ type = "command", command = "…seat.py bar", interval_seconds = 5, timeout_seconds = 2 }]`
   - command 글: 홈 절대 경로를 쓰지 않는다. herdr가 command를 셸로 돌리는지 `--default-config` 주석 · 시험 세션으로 확인하고, 셸로 돈다는 근거가 없으면 `/bin/sh -c 'python3 "$HOME/.config/herdr/seat/seat.py" bar'` 꼴로 쓴다. 고른 꼴과 근거를 summary 한 줄에 남긴다
 - `[ui.sidebar.agents]`: `rows = [["state_icon", "agent", "$step"], ["$waiting"]]`
+- `[theme]`: `name = "terminal"` — herdr 화면색이 Ghostty 색(Catppuccin Mocha)을 따른다 (2026-12-05 사용자, AI 추천 수용)
+- `[ui]`: `show_agent_labels_on_pane_borders = true` — 칸 테두리에 에이전트 이름을 보인다(같은 날 같은 결정). `[ui]` 표 아래 키다(`herdr --default-config`)
 - 각 줄 위에 한 줄 주석(무엇을 위해 · 값을 누가 채우나: 상태판의 칸 메타데이터)
 
 ## Acceptance Criteria
@@ -32,7 +34,7 @@
   - 실패 경로: `test_레포_herdr_설정이_config_check를_통과한다`
   - 상태 전이: 해당 없음
   - 동시성: 해당 없음
-  - 그 밖: `test_상태_기호는_symbols다` · `test_사이드바_rows에_step과_waiting이_있다` · `test_탭_줄_오른쪽에_seat_bar_command_항목이_있다` · `test_자체_알림과_소리는_여전히_꺼져_있다` · `test_herdr_설정에_홈_절대_경로가_없다`
+  - 그 밖: `test_상태_기호는_symbols다` · `test_사이드바_rows에_step과_waiting이_있다` · `test_탭_줄_오른쪽에_seat_bar_command_항목이_있다` · `test_자체_알림과_소리는_여전히_꺼져_있다` · `test_herdr_설정에_홈_절대_경로가_없다` · `test_테마는_terminal이다` · `test_칸_테두리에_에이전트_이름을_보인다`
 - config check는 `XDG_CONFIG_HOME=<임시>`로 레포 설정을 `<임시>/herdr/config.toml`에 두고 `herdr config check`
 
 ## 검증 절차
