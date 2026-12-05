@@ -78,7 +78,8 @@
       "step": 15,
       "name": "review-fix-cleanup",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 527320e"
     },
     {
       "step": 11,
