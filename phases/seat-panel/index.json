@@ -92,9 +92,9 @@
     {
       "step": 13,
       "name": "review-fix-age-release",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 205cd0c"
+      "summary": "테스트 205cd0c · 구현 6510b33 · 기다린 시간 n분/n시간/n일(wait_age) · 하네스 릴리스 대기 = first-parent PR 수(count_first_parent)"
     }
   ]
 }
