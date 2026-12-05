@@ -226,7 +226,11 @@ class Given_그_밖(ImageViewTest):
         src = os.path.realpath(str(self.wt / DOC_DIR / "img" / "b.svg"))
         args = calls[0]["args"]
         self.assertEqual(args[:3], ["-w", "1600", "-o"], args)
-        self.assertEqual(os.path.realpath(args[3]), os.path.realpath(str(cache)), args)
+        out = Path(os.path.realpath(args[3]))  # step 17: 같은 img/ 폴더 임시 파일(.으로 시작)에 쓰고 캐시 이름으로 옮긴다
+        self.assertEqual(out.parent, Path(os.path.realpath(str(cache.parent))), args)
+        self.assertTrue(out.name.startswith(".") and out.name.endswith(".png"), args)
+        self.assertEqual(cache.read_bytes(), self.rsvg_png.read_bytes())
+        self.assertEqual(sorted(p.name for p in cache.parent.iterdir()), [cache.name], "임시 파일이 남으면 안 된다")
         self.assertEqual(os.path.realpath(args[4]), src, args)
         self.assertEqual(len(args), 5, args)
         img = kitty_images(v.raw)[0]
