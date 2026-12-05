@@ -1,0 +1,206 @@
+"""seat-panel Step 10 — 오른쪽 칸 앱: board.json으로 그리고 숫자 키로 그 줄 스레드를 연다 (AC-3 · AC-28 · AC-29).
+
+`seat.py view`를 pty에서 띄우고 화면 글로 판정한다(옛 test_view_app 자리). board.json은 임시 폴더에 가짜로 쓴다.
+plannotator는 가짜 실행 파일(받은 인자를 적는다)이고 진짜 브라우저 · Inbox를 건드리지 않는다. HOME도 임시 폴더.
+마지막 클래스만 이름 붙인 herdr 세션을 쓴다. 값 · 글은 모두 지어낸 것. 파이썬 3.9에서도 돈다.
+"""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import os
+import shutil
+import signal
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from test_board_herdr import BoardTest
+from test_panel_render import MODEL
+from test_support import ViewPty, clean_env
+
+FAKE_PLANNOTATOR = """#!{python}
+import json, os, sys
+with open(os.environ["FAKE_PLANNOTATOR_LOG"], "a", encoding="utf-8") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\\n")
+"""
+
+
+class PanelTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="seat-panel-test-")).resolve()
+        self.addCleanup(shutil.rmtree, str(self.tmp), True)
+        self.home = self.tmp / "home"
+        self.state = self.tmp / "state"
+        self.bin = self.tmp / "bin"
+        for d in (self.home, self.state, self.bin):
+            d.mkdir()
+        exe = self.bin / "plannotator"
+        exe.write_text(FAKE_PLANNOTATOR.format(python=sys.executable), encoding="utf-8")
+        exe.chmod(0o755)
+        self.log = self.tmp / "plannotator.log"
+        self.env = clean_env({
+            "HOME": str(self.home),
+            "PATH": str(self.bin),  # 진짜 plannotator가 PATH에 없다
+            "FAKE_PLANNOTATOR_LOG": str(self.log),
+            "SEAT_STATE_DIR": str(self.state),
+            "SEAT_CLAUDE_JSON": str(self.tmp / "claude.json"),
+            "SEAT_CLAUDE_PROJECTS": str(self.tmp / "projects"),
+            "SEAT_NOTIFY_LOG": str(self.tmp / "notify.jsonl"),
+            "SEAT_CONDUCTOR_CONF": str(self.tmp / "conductor.json"),
+            "SEAT_INBOX_DIR": str(self.tmp / "inbox"),
+            "SEAT_PLUGINS_JSON": str(self.tmp / "installed_plugins.json"),
+            "TERM": "xterm-256color",
+        })
+
+    def board(self, m=None, **changes) -> dict:
+        m = copy.deepcopy(MODEL if m is None else m)
+        m.update(copy.deepcopy(changes))
+        shift = time.time() - m["at"]  # 모형 시각을 지금으로 옮긴다(몇 분째 글이 테스트 중에 안 바뀌게)
+        m["at"] += shift
+        for f in m.get("finn") or []:
+            if isinstance(f.get("since"), (int, float)):
+                f["since"] += shift
+        for row in (m.get("threads") or []) + (m.get("recent") or []):
+            for k in ("last_at", "at"):
+                if isinstance(row.get(k), (int, float)):
+                    row[k] += shift
+        tmp = self.state / ".board-test.json"
+        tmp.write_text(json.dumps(m, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, self.state / "board.json")
+        return m
+
+    def view(self, **kw) -> ViewPty:
+        return ViewPty(self, self.env, **kw)
+
+    def calls(self) -> list:
+        return [json.loads(l) for l in self.log.read_text(encoding="utf-8").splitlines()] if self.log.exists() else []
+
+    def snapshot(self, *paths) -> dict:
+        out = {}
+        for p in paths:
+            for f in sorted(Path(p).rglob("*")):
+                out[str(f)] = (hashlib.sha256(f.read_bytes()).hexdigest(), f.stat().st_mtime_ns) if f.is_file() else "d"
+        return out
+
+
+class Given_빈_값과_경계(PanelTest):
+    def test_board_json이_없으면_상태판_기록_없음이다(self):
+        v = self.view()
+        self.assertIsNotNone(v.wait_text("상태판 기록 없음"), v.text())
+        v.send("1")
+        v.pump(1.0)
+        self.assertEqual(self.calls(), [], "그릴 줄이 없으면 숫자 키도 아무것도 열지 않는다")
+
+
+class Given_비정상_입력(PanelTest):
+    def test_스레드_없는_줄의_숫자_키는_안내_한_줄이다(self):
+        bad = "msg_bad id;rm"
+        threads = [dict(t, id=bad) if t["id"] == "msg_X1xxxx" else t for t in MODEL["threads"]]
+        finn = [dict(f, thread=bad) if f.get("thread") == "msg_X1xxxx" else f for f in MODEL["finn"]]
+        self.board(threads=threads, finn=finn)
+        v = self.view()
+        self.assertIsNotNone(v.wait_text("[2] tut"), v.text())
+        for key in ("2", "9", "3"):  # 스레드 없는 줄 · 없는 번호 · 꼴이 틀린 스레드 id
+            with self.subTest(key=key):
+                v.send(key)
+                self.assertIsNotNone(v.wait_text("열 스레드 없음"), v.text())
+        v.pump(1.0)
+        self.assertEqual(self.calls(), [])
+
+
+class Given_실패_경로(PanelTest):
+    def test_plannotator가_없으면_안내_한_줄이다(self):
+        (self.bin / "plannotator").unlink()
+        self.board()
+        v = self.view()
+        self.assertIsNotNone(v.wait_text("[1] lrn"), v.text())
+        v.send("1")
+        self.assertIsNotNone(v.wait_text("plannotator 없음"), v.text())
+
+    def test_보는_칸이_끝나면_터미널_모드와_대체_화면을_되돌린다(self):
+        for how in ("q", "SIGTERM"):
+            with self.subTest(how=how):
+                v = self.view()
+                self.assertIsNotNone(v.wait_text("상태판 기록 없음"), v.text())
+                self.assertIn(b"\x1b[?1049h", v.raw)
+                self.assertNotEqual(v.attrs(), v.attrs_before, "도는 동안은 원시 모드")
+                if how == "q":
+                    v.send("q")
+                else:
+                    v.proc.send_signal(signal.SIGTERM)
+                self.assertIsNotNone(v.wait_exit(), "끝나지 않았다")
+                self.assertIn(b"\x1b[?1049l", v.raw)
+                self.assertIn(b"\x1b[?25h", v.raw, "커서를 다시 보인다")
+                self.assertEqual(v.attrs(), v.attrs_before)
+
+
+class Given_상태가_바뀐_뒤(PanelTest):
+    def test_숫자_키는_그_줄_스레드로_plannotator_inbox_open을_부른다(self):
+        self.board()
+        v = self.view()
+        self.assertIsNotNone(v.wait_text("[1] lrn"), v.text())
+        v.send("1")
+        self.assertIsNotNone(v.wait_text("스레드 여는 중"), v.text())
+        got = v.wait_for(lambda t: self.calls(), timeout=5)
+        self.assertIsNotNone(got, "가짜 plannotator가 불려야 한다")
+        self.assertEqual(self.calls(), [["inbox", "--open", "msg_L1llll"]])
+        v.send("4")
+        self.assertIsNotNone(v.wait_for(lambda t: len(self.calls()) == 2, timeout=5), self.calls())
+        self.assertEqual(self.calls()[1], ["inbox", "--open", "msg_P1pppp"])
+        self.assertIsNone(v.proc.poll(), "여는 동안에도 칸은 계속 돈다")
+
+    def test_Tab_Enter_화살표는_화면을_바꾸지_않는다(self):
+        self.board()
+        v = self.view()
+        self.assertIsNotNone(v.wait_text("최근 일"), v.text())
+        v.pump(1.5)
+        before = v.text()
+        v.send("tab", "enter", "up", "down", "left", "right", "esc", "pgdn", "space", "j", "k")
+        v.pump(1.5)
+        self.assertEqual(v.text(), before)
+        self.assertEqual(self.calls(), [])
+
+
+class Given_다른_쓰기가_섞였을_때(PanelTest):
+    def test_칸이_도는_동안_board_json이_바뀌면_다시_그린다(self):
+        self.board()
+        v = self.view()
+        self.assertIsNotNone(v.wait_text("[1] lrn 결과 채점"), v.text())
+        threads = [dict(t, name="lrn · 새 주제") if t["id"] == "msg_L1llll" else t for t in MODEL["threads"]]
+        self.board(threads=threads)
+        self.assertIsNotNone(v.wait_text("[1] lrn 새 주제", timeout=6), v.text())  # 키를 누르지 않았다
+
+
+class Given_그_밖(PanelTest):
+    def test_어떤_키를_눌러도_상태_폴더가_그대로다(self):
+        (self.state / "questions.jsonl").write_text('{"type": "ask", "label": "F1"}\n', encoding="utf-8")
+        self.board()
+        before = self.snapshot(self.state, self.home)
+        v = self.view()
+        self.assertIsNotNone(v.wait_text("[1] lrn"), v.text())
+        v.send("2", "9", "tab", "enter", "esc", "down")
+        v.pump(1.0)
+        v.send("q")
+        self.assertIsNotNone(v.wait_exit(), "끝나지 않았다")
+        self.assertEqual(self.snapshot(self.state, self.home), before)
+
+
+class Given_seat_up(BoardTest):
+    def view_pane(self) -> str:
+        cp = self.conductor_pane()
+        layout = self.s.herdr("pane", "layout", "--pane", cp)["result"]["layout"]
+        return max((p for p in layout["panes"] if p["pane_id"] != cp), key=lambda p: p["rect"]["y"])["pane_id"]
+
+    def test_seat_up이_오른쪽_칸을_띄운다(self):
+        self.up()
+        pane = self.view_pane()
+        got = self.s.wait_for(lambda: "숫자 키 = 그 트랙 스레드" in self.s.read_pane(pane), timeout=15)  # 새 칸에만 있는 줄
+        self.assertTrue(got, self.s.read_pane(pane))
+
+
+if __name__ == "__main__":
+    unittest.main()

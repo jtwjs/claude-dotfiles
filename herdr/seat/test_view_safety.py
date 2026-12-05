@@ -8,7 +8,8 @@ import re
 import time
 import unittest
 
-from test_view_app import ViewTest, q_item
+from test_panel_app import PanelTest
+from test_panel_render import MODEL
 
 try:
     import seat
@@ -82,11 +83,13 @@ class 신호_거르기_2회차(unittest.TestCase):
                 self.assertLess(took, 0.2, f"{took:.3f}s")
                 self.assertEqual(left_controls(got), [], repr(got[:80]))
 
-class Given_바깥_글(ViewTest):
-    def test_질문_글에_든_신호도_Finn_차례_탭에_나가지_않는다(self):
-        self.board(finn=[q_item("F1", "제목" + OSC52 + TITLE)])
+class Given_바깥_글(PanelTest):
+    def test_질문_글에_든_신호도_오른쪽_칸에_나가지_않는다(self):
+        finn = [dict(f, prompt=f["prompt"] + OSC52 + TITLE) if "prompt" in f else f for f in MODEL["finn"]]
+        threads = [dict(t, name=t["name"] + OSC52) for t in MODEL["threads"]]
+        self.board(finn=finn, threads=threads)
         v = self.view()
-        self.assertIsNotNone(v.wait_text("제목"), v.text())
+        self.assertIsNotNone(v.wait_text("채점 기준"), v.text())
         v.pump(1.0)
         self.assertNotIn(b"\x1b]52;", v.raw)
         self.assertNotIn(b"\x1b]0;", v.raw)
