@@ -57,7 +57,8 @@
       "step": 8,
       "name": "herdr-config",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 89e9df5"
     },
     {
       "step": 9,
