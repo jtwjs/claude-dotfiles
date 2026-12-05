@@ -97,6 +97,31 @@ class 단계_읽기(unittest.TestCase):
         self.assertIn("mid-b", seat.phase_text([(50.0, "{깨짐"), (20.0, open_mid)]))
 
 
+class 사이드바_단계(unittest.TestCase):
+    """sidebar_step(단계 글, 몇 분째) — 사이드바 $step 토큰. step 이름 대신 몇 분째(사용자 결정 2026-12-05, step 16).
+    몇 분째는 상태판 트랙 줄의 「n분」과 같은 값을 받는다(두 화면이 다른 숫자를 보이지 않게)."""
+
+    def test_사이드바_단계는_이름_대신_몇_분째다(self):
+        self.assertEqual(seat.sidebar_step("▓▓▓▓░ 11/15 measure-viewer-tools", 3), "▓▓▓▓░ 11/15 3분")
+
+    def test_이름이_빈_단계도_막대_숫자_뒤에_몇_분째다(self):
+        self.assertEqual(seat.sidebar_step("▓▓▓▓▓ 15/15", 0), "▓▓▓▓▓ 15/15 0분")
+
+    def test_단계가_없거나_못_읽으면_몇_분째만이다(self):
+        self.assertEqual(seat.sidebar_step("-", 5), "5분")
+        self.assertEqual(seat.sidebar_step("단계 ?", 5), "5분")
+
+    def test_한_시간이_넘어도_상태판과_같은_분_수다(self):
+        self.assertEqual(seat.sidebar_step("▓▓▓░░ 3/5 step-d", 75), "▓▓▓░░ 3/5 75분")
+        board = copy.deepcopy(MODEL)
+        board["tracks"] = [dict(board["tracks"][0], minutes=75)]
+        self.assertIn("75분", seat.render_board(board, 60))
+
+    def test_사이드바_단계는_기본_폭_26칸_안이다(self):
+        got = seat.sidebar_step("▓▓▓▓▓ 120/120 " + "very-long-step-name-" * 3, 99999)
+        self.assertLessEqual(seat.display_width(got), 26, got)
+
+
 class 상태판_그리기(unittest.TestCase):
     """render_board."""
 

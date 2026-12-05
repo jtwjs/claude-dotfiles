@@ -26,5 +26,5 @@ show_agent_labels_on_pane_borders = true
 tab_bar_right = [{ type = "command", command = "python3 \"$HOME/.config/herdr/seat/seat.py\" bar", interval_seconds = 5, timeout_seconds = 2 }]
 
 [ui.sidebar.agents]
-# 사이드바 칸 줄: 상태 기호 · 이름 · 단계, 둘째 줄에 기다리는 대상. $step · $waiting은 seat board가 칸 메타데이터로 보고한다
-rows = [["state_icon", "agent", "$step"], ["$waiting"]]
+# 사이드바 칸 줄: 상태 기호 · 이름, 둘째 줄에 단계(이름이 길어 한 줄에 두면 잘린다), 셋째 줄에 기다리는 대상. $step · $waiting은 seat board가 칸 메타데이터로 보고한다
+rows = [["state_icon", "agent"], ["$step"], ["$waiting"]]
