@@ -23,9 +23,9 @@
     {
       "step": 3,
       "name": "rules-and-timing",
-      "status": "pending",
+      "status": "completed",
       "tdd": false,
-      "summary": ""
+      "summary": "규칙 두 줄 넣음. 파일별 시간: herdr 통합 4개가 101.5 · 97.9 · 83.4 · 56.1초(합 338.9초), 나머지 17개 합 85초 남짓"
     }
   ]
 }
