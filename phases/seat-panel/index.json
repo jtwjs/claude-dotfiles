@@ -21,15 +21,16 @@
     {
       "step": 3,
       "name": "phase-mine-only",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 ade918b"
+      "summary": "테스트 ade918b · 구현 c337680 · 트랙 줄 단계는 그 브랜치 phase만(없으면 설계 중, git 실패면 단계 ?) · blocked 사유 읽기"
     },
     {
       "step": 4,
       "name": "inbox-read",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 256cdaf"
     },
     {
       "step": 5,
