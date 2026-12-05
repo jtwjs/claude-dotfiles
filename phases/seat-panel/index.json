@@ -84,9 +84,10 @@
     {
       "step": 12,
       "name": "real-env",
-      "status": "pending",
+      "status": "completed",
       "tdd": false,
-      "kind": "measure"
+      "kind": "measure",
+      "summary": "실측(검증 세션): 진짜 Inbox 읽기만 · 진짜 지휘 설정 · 진짜 gh · 시험 herdr 세션 · 사본 장부로 board 한 바퀴 → board.json 새 칸 · token 없음 · Inbox 파일 무변경 · 진짜 장부 무변경. view pty 81x40 · 40x20 그림 확인, ❓ 수 = plannotator 질문 상태 규칙으로 센 수. 숫자 키는 가짜 plannotator로 inbox --open 인자 확인 · 없는 번호는 열 스레드 없음. seat up 배치 실측 120x40: 지휘 60x30 · 상태판 60x10 | 보는 칸 60x40. 옛 배치 옮기기: pane move --new-tab → pane move --tab --target-pane --split down --ratio 0.75 → pane resize --direction right --amount 0.1(같은 탭 안 move는 changed:false). 화면은 리뷰 전 지휘에 보냄. 열린 결정: 오래 기다린 시간 꼴(분만 → 시간 · 일)"
     }
   ]
 }
