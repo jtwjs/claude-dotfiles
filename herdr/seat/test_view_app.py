@@ -129,7 +129,7 @@ class Given_실패_경로(ViewTest):
                 v = self.view()
                 self.assertIsNotNone(v.wait_text("Finn 차례"), v.text())
                 self.assertIn(b"\x1b[?1049h", v.raw)
-                self.assertNotEqual(v.termios.tcgetattr(v.slave), v.attrs_before, "도는 동안은 원시 모드")
+                self.assertNotEqual(v.attrs(), v.attrs_before, "도는 동안은 원시 모드")
                 if how == "q":
                     v.send("q")
                 else:
@@ -137,7 +137,7 @@ class Given_실패_경로(ViewTest):
                 self.assertIsNotNone(v.wait_exit(), "끝나지 않았다")
                 self.assertIn(b"\x1b[?1049l", v.raw)
                 self.assertIn(b"\x1b[?25h", v.raw, "커서를 다시 보인다")
-                self.assertEqual(v.termios.tcgetattr(v.slave), v.attrs_before)
+                self.assertEqual(v.attrs(), v.attrs_before)
 
 
 class Given_상태가_바뀐_뒤(ViewTest):

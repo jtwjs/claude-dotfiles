@@ -423,17 +423,14 @@ class ViewPty:
         self.termios = termios
         self.master, self.slave = pty.openpty()
         fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
-        self.attrs_before = termios.tcgetattr(self.slave)
+        self.attrs_before = self.attrs()
         self.raw = b""
         self.screen = Screen(rows, cols)
         slave = self.slave
-
-        def ctty():  # 자식이 이 pty를 제어 터미널로 갖게 한다(SIGWINCH가 오게)
-            os.setsid()
-            fcntl.ioctl(0, termios.TIOCSCTTY, 0)
-
+        # 제어 터미널로 잡지 않는다: macOS는 세션 리더가 끝나면 제어 터미널 slave를 회수해 끝난 뒤 tcgetattr이 ENOTTY다(실측).
+        # 그래서 커널 SIGWINCH는 오지 않는다 — 크기를 바꾸는 테스트는 신호를 직접 보낸다
         self.proc = subprocess.Popen([sys.executable, str(SEAT_PY), "view"], stdin=slave, stdout=slave,
-                                     stderr=slave, env=env, preexec_fn=ctty, close_fds=True)
+                                     stderr=slave, env=env, start_new_session=True, close_fds=True)
         test.addCleanup(self.close)
 
     def pump(self, wait: float = 0.1) -> None:
@@ -456,6 +453,13 @@ class ViewPty:
 
     def text(self) -> str:
         return self.screen.text()
+
+    def attrs(self) -> list:
+        """slave 터미널 설정. lflag의 PENDIN은 뺀다: macOS는 ICANON을 다시 켜면 커널이 이 비트를 세우고
+        사용자 코드가 다음 read 전까지 지우지 못한다(실측 0x5cb → 0x200005cb)."""
+        a = self.termios.tcgetattr(self.slave)
+        a[3] &= ~self.termios.PENDIN
+        return a
 
     def wait_for(self, pred, timeout: float = 8.0):
         """pred(화면 글)가 참이 될 때까지 읽는다. 돌려줌: 참이 된 화면 글 · 끝내 아니면 None."""
@@ -489,13 +493,12 @@ class ViewPty:
         return None
 
     def close(self) -> None:
+        # 기다리는 동안 master를 비운다: 자식이 끝나며 쓴 글을 아무도 안 읽으면 macOS에서 자식이 끝나지 못한다(구현 세션 실측)
         if self.proc.poll() is None:
             self.proc.terminate()
-            try:
-                self.proc.wait(timeout=3)
-            except subprocess.TimeoutExpired:
+            if self.wait_exit(3) is None:
                 self.proc.kill()
-                self.proc.wait(timeout=3)
+                self.wait_exit(3)
         for fd in (self.master, self.slave):
             try:
                 os.close(fd)
