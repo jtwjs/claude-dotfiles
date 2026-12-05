@@ -495,16 +495,40 @@ def progress_bar(done: int, total: int, width: int = 5) -> str:
     return "▓" * filled + "░" * (width - filled)
 
 
+def pick_phase(entries) -> Optional[dict]:
+    """(수정 시각, index.json 글) 목록 → 단계 칸이 보일 phase의 parse_phase 결과.
+    안 끝난 것 중 수정 시각 최신, 없으면 전부 중 최신. 고를 것이 없으면 None."""
+    parsed = [(mtime, p) for mtime, p in ((m, parse_phase(t)) for m, t in entries or []) if p is not None]
+    if not parsed:
+        return None
+    pool = [x for x in parsed if not x[1]["complete"]] or parsed
+    return max(pool, key=lambda x: x[0])[1]
+
+
 def phase_text(entries) -> str:
     """(수정 시각, index.json 글) 목록 → 트랙 줄 단계 칸 글."""
     if not entries:
         return "-"
-    parsed = [(mtime, p) for mtime, p in ((m, parse_phase(t)) for m, t in entries) if p is not None]
-    if not parsed:
+    p = pick_phase(entries)
+    if p is None:
         return "단계 ?"
-    pool = [x for x in parsed if not x[1]["complete"]] or parsed
-    p = max(pool, key=lambda x: x[0])[1]
     return f"{progress_bar(p['done'], p['total'])} {p['done']}/{p['total']} {p['current']}".rstrip()
+
+
+def phase_blocked(text: str) -> List[str]:
+    """index.json 글 → blocked step마다 사유(앞뒤 공백 뗌, 비었으면 「사유 없음」). 깨졌거나 steps가 없으면 []."""
+    try:
+        data = json.loads(text)
+    except (ValueError, TypeError):
+        return []
+    steps = data.get("steps") if isinstance(data, dict) else None
+    if not isinstance(steps, list):
+        return []
+    out = []
+    for s in steps:
+        if isinstance(s, dict) and s.get("status") == "blocked":
+            out.append(str(s.get("blocked_reason") or "").strip() or "사유 없음")
+    return out
 
 
 _PHASE_HEAD_RE = re.compile(r"[▓░]+ \d+/\d+")
@@ -1277,16 +1301,7 @@ class BoardLoop:
 
     @staticmethod
     def _phase(cwd) -> str:
-        if not isinstance(cwd, str):
-            return "-"
-        entries = []
-        for path in phase_index_paths(cwd):
-            try:
-                with open(path, encoding="utf-8", errors="replace") as f:
-                    entries.append((os.path.getmtime(path), f.read()))
-            except OSError:
-                continue
-        return phase_text(entries)
+        return track_phase(cwd)["text"]
 
     def _wakes_today(self, now: float) -> List[float]:
         """오늘(로컬 자정 뒤) 넣은 timeout 깨움 시각들. cleanup 깨움(wake 키 있음)은 빼고 센다."""
@@ -1467,7 +1482,8 @@ class BoardLoop:
             if row["status"] == "blocked":
                 finn.append({"kind": "blocked", "name": name, "minutes": row["minutes"]})
             cwd = start.get("cwd")
-            phase = self._phase(cwd)
+            tp = track_phase(cwd)
+            phase = tp["text"]
             waiting_word = "승인 창" if row["status"] == "blocked" else ("답 대기" if row.get("waiting") else "")
             if row.get("pane_id"):
                 self._report_meta(row["pane_id"], sidebar_step(phase, row["minutes"]), waiting_word, now, warnings)
@@ -1477,6 +1493,8 @@ class BoardLoop:
                 "role": start.get("role"),
                 "state": row["status"],
                 "phase": phase,
+                "step": tp["step"],
+                "blocked": tp["blocked"],
                 "waiting": bool(row.get("waiting")),
                 "minutes": row["minutes"],
                 "worktree": _tilde(cwd) if isinstance(cwd, str) else None,
@@ -1603,7 +1621,7 @@ def branch_phase_names(path: str) -> Optional[set]:
 
 
 def phase_index_paths(path: str) -> List[str]:
-    """진행도 · 정리 판정이 볼 phases/*/index.json. 이 브랜치가 바꾼 phase만 본다(사용자 결정 2026-12-05).
+    """정리 판정이 볼 phases/*/index.json. 이 브랜치가 바꾼 phase만 본다(사용자 결정 2026-12-05).
     바뀐 phase가 없거나 · git이 실패하거나 · 걸러서 남는 파일이 없으면 전부(옛 phase까지 보아 「안 끝남」 쪽으로)."""
     paths = glob.glob(os.path.join(glob.escape(path), "phases", "*", "index.json"))
     names = branch_phase_names(path)
@@ -1622,6 +1640,34 @@ def _phases_done(path: str) -> bool:
         if ph is None or not ph["complete"]:
             return False
     return True
+
+
+def track_phase(cwd) -> dict:
+    """트랙 줄 단계: 그 브랜치가 바꾼 phase만 본다(다른 phase를 보이지 않는다).
+    바뀐 phase가 없으면 「설계 중」, git이 실패하거나 하나도 못 읽으면 「단계 ?」."""
+    out = {"text": "-", "step": "", "blocked": []}
+    if not isinstance(cwd, str):
+        return out
+    names = branch_phase_names(cwd)
+    if names is None:
+        return dict(out, text="단계 ?")
+    if not names:
+        return dict(out, text="설계 중")
+    entries = []
+    blocked: List[str] = []
+    for name in sorted(names):
+        path = os.path.join(cwd, "phases", name, "index.json")
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+            entries.append((os.path.getmtime(path), text))
+        except OSError:
+            continue
+        blocked += phase_blocked(text)
+    if not entries:
+        return dict(out, text="단계 ?")
+    p = pick_phase(entries)
+    return {"text": phase_text(entries), "step": p["current"] if p else "", "blocked": blocked}
 
 
 def gh_scan(conf: dict, prev: Optional[dict], now: float) -> dict:
