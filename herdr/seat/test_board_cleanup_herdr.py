@@ -72,8 +72,13 @@ class Given_칸_메타데이터(QuestionBoardTest):
         a = self.s.wait_for(lambda: (lambda t: t if t.get("waiting") == "승인 창" else None)(self.tokens(alpha)),
                             timeout=10)
         self.assertIsNotNone(a, self.tokens(alpha))
-        self.assertIn("1/2", a.get("step", ""))
-        self.assertIn("step-b", a.get("step", ""))
+        # 사이드바 단계는 step 이름 대신 몇 분째(step 16). 몇 분째는 상태판 트랙 줄의 「n분」과 같다
+        step = a.get("step", "")
+        self.assertRegex(step, r"^▓▓░░░ 1/2 \d+분$")
+        self.assertNotIn("step-b", step)
+        line = self.s.wait_for(lambda: self.board_line("step-b"), timeout=10)
+        self.assertIsNotNone(line, self.board_text())
+        self.assertTrue(line.rstrip().endswith(" " + step.split(" ")[-1]), (line, step))
         b = self.s.wait_for(lambda: (lambda t: t if t.get("waiting") == "답 대기" else None)(self.tokens(beta)),
                             timeout=10)
         self.assertIsNotNone(b, self.tokens(beta))
