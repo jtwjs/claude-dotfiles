@@ -70,15 +70,16 @@
     {
       "step": 10,
       "name": "panel-app",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 a8877ea"
+      "summary": "테스트 a8877ea · 구현 eff6a55 · 오른쪽 칸 앱(숫자 키 → plannotator inbox --open, 다시 그리기). 판정 뒤 herdr 포함 전체 테스트 1회 통과"
     },
     {
       "step": 11,
       "name": "layout-half",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 ae1aaae"
     },
     {
       "step": 12,
