@@ -85,7 +85,8 @@
       "step": 16,
       "name": "sidebar-step-row",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 31621a3"
     },
     {
       "step": 11,
