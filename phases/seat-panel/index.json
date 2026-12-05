@@ -14,15 +14,16 @@
     {
       "step": 2,
       "name": "drop-question-file",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 c02afc7"
+      "summary": "테스트 c02afc7 · 구현 b72bed4 · 질문 파일 읽기와 질문 명령 넷을 지움(파일은 남김)"
     },
     {
       "step": 3,
       "name": "phase-mine-only",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 ade918b"
     },
     {
       "step": 4,
