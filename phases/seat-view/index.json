@@ -50,7 +50,8 @@
       "step": 7,
       "name": "board-loop-sidebar-cleanup",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 2e6496c"
     },
     {
       "step": 8,
