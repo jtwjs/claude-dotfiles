@@ -421,6 +421,7 @@ class ViewPty:
         import struct
         import termios
         self.termios = termios
+        self.rows, self.cols = rows, cols
         self.master, self.slave = pty.openpty()
         fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
         self.attrs_before = self.attrs()
@@ -448,11 +449,20 @@ class ViewPty:
             if not chunk:
                 return
             self.raw += chunk
-            self.screen = Screen(self.screen.rows, self.screen.cols)
+            self.screen = Screen(self.rows, self.cols)
             self.screen.feed(self.raw.decode("utf-8", "surrogateescape"))
 
     def text(self) -> str:
         return self.screen.text()
+
+    def resize(self, rows: int, cols: int) -> None:
+        """pty 크기를 바꾸고 SIGWINCH를 보낸다(커널이 보내는 것과 겹쳐도 다시 그리기만 한 번 더)."""
+        import fcntl
+        import struct
+        fcntl.ioctl(self.slave, self.termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+        self.rows, self.cols = rows, cols
+        self.screen = Screen(rows, cols)
+        self.proc.send_signal(signal.SIGWINCH)
 
     def attrs(self) -> list:
         """slave 터미널 설정. lflag의 PENDIN은 뺀다: macOS는 ICANON을 다시 켜면 커널이 이 비트를 세우고
