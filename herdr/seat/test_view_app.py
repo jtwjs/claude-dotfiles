@@ -101,26 +101,8 @@ class Given_빈_값과_경계(ViewTest):
     def test_board_json이_없으면_상태판_기록_없음을_보인다(self):
         v = self.view()
         self.assertIsNotNone(v.wait_text("상태판 기록 없음"), v.text())
-        self.assertIn("[Finn 차례]", self.header(v))
-
-    def test_열린_트랙에_설계서가_없으면_없음을_보인다(self):
-        wt = self.worktree("wt-no-doc")
-        self.board(tracks=[self.track(wt)])
-        v = self.view()
-        self.assertIsNotNone(v.wait_text("[Finn 차례]"), v.text())
-        v.send("tab")
-        self.assertIsNotNone(v.wait_text("열린 트랙 설계서 없음"), v.text())
-
-
-class Given_비정상_입력(ViewTest):
-    def test_질문에_설계서_경로가_없으면_Enter에_근거_설계서_없음이다(self):
-        self.questions(ask("F1", "글꼴 고르기", [("A", "디투코딩"), ("B", "기본 글꼴")], "A", "한글이 고르다"))
-        self.board(finn=[q_item("F1", "글꼴 고르기")])
-        v = self.view()
-        self.assertIsNotNone(v.wait_text("글꼴 고르기"), v.text())
-        v.send("enter")
-        self.assertIsNotNone(v.wait_text("근거 설계서 없음"), v.text())
-
+        self.assertIn("Finn 차례", self.header(v))
+        self.assertNotIn("설계서", self.header(v), "설계서 탭이 없다")
 
 class Given_실패_경로(ViewTest):
     def test_보는_칸이_끝나면_터미널_모드와_대체_화면을_되돌린다(self):
@@ -141,40 +123,6 @@ class Given_실패_경로(ViewTest):
 
 
 class Given_상태가_바뀐_뒤(ViewTest):
-    def test_Tab을_누르면_Finn_차례와_설계서_탭이_바뀐다(self):
-        wt = self.worktree("wt-a", "# 알파 설계서\n\n## 1. 한 줄 요약\n알파 본문 줄\n")
-        self.board(tracks=[self.track(wt)])
-        v = self.view()
-        self.assertIsNotNone(v.wait_text("[Finn 차례]"), v.text())
-        self.assertNotIn("[설계서]", self.header(v))
-        v.send("tab", "enter")
-        self.assertIsNotNone(v.wait_text("알파 본문 줄"), v.text())
-        head = self.header(v)
-        self.assertNotIn("[Finn 차례]", head)
-        self.assertIn("Finn 차례", head)
-        self.assertIn("DESIGN-DOC.md", head)
-        self.assertIsNotNone(v.wait_text("알파 본문 줄"), v.text())
-        v.send("tab")
-        self.assertIsNotNone(v.wait_for(lambda t: t.splitlines()[0].find("[Finn 차례]") >= 0), v.text())
-
-    def test_질문을_고르고_Enter면_그_질문의_설계서가_열린다(self):
-        mine = self.worktree("wt-mine", "# 내 설계서\n\n## 3. 전체 구조\n질문 근거 줄\n", under_home=True)
-        other = self.worktree("wt-other", "# 다른 트랙 설계서\n\n다른 본문 줄\n")
-        doc = "~/wt-mine/docs/feat-2026-12-05/DESIGN-DOC.md"  # 질문 파일에는 홈이 ~로 적힌다
-        self.questions(ask("F2", "설계서 그리기", [("A", "표준 라이브러리"), ("B", "다른 길")], "A", "설치가 없다",
-                           doc=doc))
-        self.board(finn=[q_item("F2", "설계서 그리기")], tracks=[self.track(other)])
-        self.assertTrue((mine / "docs").is_dir())
-        v = self.view()
-        self.assertIsNotNone(v.wait_text("설계서 그리기"), v.text())
-        v.send("enter")
-        self.assertIsNotNone(v.wait_text("질문 근거 줄"), v.text())
-        self.assertIn("[설계서]", self.header(v))
-        self.assertIn("DESIGN-DOC.md", self.header(v))
-        self.assertNotIn("다른 본문 줄", v.text())
-        v.send("esc", "esc")
-        self.assertIsNotNone(v.wait_for(lambda t: "[Finn 차례]" in t.splitlines()[0]), v.text())
-
     def test_새로_들어온_질문에_새_표시가_있다(self):
         f1 = ask("F1", "처음 질문", [("A", "가"), ("B", "나")], "A", "이유 하나")
         self.questions(f1)
@@ -235,10 +183,9 @@ class Given_그_밖(ViewTest):
         self.assertNotIn("← 추천", v.line("리치 설치") or "")
         self.assertIsNotNone(v.line("이유: 설치 단계가 늘지 않는다"), v.text())
 
-    def test_어떤_키를_눌러도_질문_파일과_설계서가_그대로다(self):
-        wt = self.worktree("wt-ro", "# 읽기 전용\n\n" + "\n".join(f"줄 {i}" for i in range(80)) + "\n")
-        doc = str(wt / "docs" / "feat-2026-12-05" / "DESIGN-DOC.md")
-        self.questions(ask("F1", "읽기만 하나", [("A", "예"), ("B", "아니오")], "A", "쓰지 않는다", doc=doc))
+    def test_어떤_키를_눌러도_질문_파일과_상태_폴더가_그대로다(self):
+        wt = self.worktree("wt-ro")
+        self.questions(ask("F1", "읽기만 하나", [("A", "예"), ("B", "아니오")], "A", "쓰지 않는다"))
         self.board(finn=[q_item("F1", "읽기만 하나")], tracks=[self.track(wt)])
         before = self.snapshot(self.state, wt)
         v = self.view()
