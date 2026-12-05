@@ -29,6 +29,7 @@
 | 8 | 보는 칸이 그림을 어디서 얻나 | A 설계서에 건 그림 파일만 그림(만드는 일은 쓰는 세션) / B 보는 칸이 mermaid를 바꿈 | A | 트랙(하네스 레포 ADR-026, 지휘가 판단을 물은 방향) |
 | 9 | 보는 칸 화면 그리기 | A 직접 그림(`termios` · 대체 화면) / B curses | A | 트랙(하네스 레포 ADR-026) |
 | 10 | herdr 스킬 출처 | A `sync.sh`가 `herdr --skill`로 만들고 레포 사본 없음 / B 레포 사본 | A | 사용자 승인(만들기) · 트랙(사본 없음, 하네스 레포 ADR-026) |
+| 11 | 구현 칸 자리(승인 뒤 더함) | A 「트랙」 탭의 같은 트랙 검증 칸 오른쪽 / B 「뒤」 탭(12-04 herdr-seat 설계) | A | 사용자(2026-12-05, AI 추천 수용) |
 
 ### 결정
 
@@ -40,15 +41,16 @@
 - 보는 칸 글: 그림 줄 사이 글 덩어리마다 `glow -s dark -w <칸 너비 - 2> -`를 부르고 (글 덩어리 해시 · 너비)로 캐시한다. 줄 끝마다 `ESC [0m`, 넓은 줄은 ANSI를 지키며 잘라 `…`. glow가 없으면 원문 + 「서식을 보려면 glow가 필요하다: brew install glow」 한 줄 (← 4. 고른 안과 버린 안)
 - 보는 칸 그림: 설계서에 마크다운 이미지로 건 PNG · SVG 중 worktree 안의 것만 그린다. SVG는 `rsvg-convert`로 PNG를 만들어 내용 해시로 상태 폴더에 둔다. rsvg-convert가 없으면 「SVG를 그리려면 rsvg-convert가 필요하다: brew install librsvg」 한 줄(SVG 원문은 안 보임). 그림 파일 없는 mermaid는 코드로 보인다. 그림은 Kitty 그래픽(`a=T,f=100`, 칸 수 지정)으로 그리고 키를 누르면 `a=d`로 지운다 (← 4. 고른 안과 버린 안)
 - 보는 칸 화면: curses를 쓰지 않는다. `termios` · `tty`로 키를 받고 대체 화면에 줄을 직접 써서, glow ANSI 출력과 Kitty 신호를 그대로 보낸다 (← 4. 고른 안과 버린 안)
+- 구현 칸: `seat track --role impl`은 「트랙」 탭의 같은 트랙 검증 칸 오른쪽에 뜬다(왼쪽 검증 · 오른쪽 구현). 12-04 herdr-seat 설계의 「뒤」 탭 자리를 바꾼다. 트랙이 여럿일 때 배치는 설계서 9번 9로 열려 있다 (← 4. 고른 안과 버린 안)
 - herdr 스킬: `sync.sh` 받기 단계가 `herdr --skill` 출력이 `---`로 시작할 때만 `~/.claude/skills/herdr/SKILL.md`에 쓴다. herdr가 없으면 건너뛴다. export는 `MY_SKILL_SKIP`으로 `herdr`를 건너뛴다. glow · librsvg는 `sync.sh`가 깔지 않고 README에 brew 두 줄로 안내한다 (← 4. 고른 안과 버린 안)
 
 ### 설계 문서 주제
 
-- question-file · board-collector · cleanup-wake · merged-head-check · text-format · glow-invocation · svg-render · svg-missing-notice · mermaid-no-image · viewer-draws-files · viewer-direct-screen · herdr-skill-generated (← 4. 고른 안과 버린 안)
+- question-file · board-collector · cleanup-wake · merged-head-check · text-format · glow-invocation · svg-render · svg-missing-notice · mermaid-no-image · viewer-draws-files · viewer-direct-screen · herdr-skill-generated · impl-pane-tab (← 4. 고른 안과 버린 안)
 
 ### 결정 주체
 
-- 사용자: 질문 파일 · cleanup 깨움 · 그림 파일 없는 mermaid(AI 추천 수용), 글 서식 glow · SVG rsvg-convert(추천과 다름) (← 9. 열린 질문과 누가 정하나)
+- 사용자: 질문 파일 · cleanup 깨움 · 그림 파일 없는 mermaid · 구현 칸 자리(AI 추천 수용), 글 서식 glow · SVG rsvg-convert(추천과 다름) (← 9. 열린 질문과 누가 정하나)
 - 트랙(하네스 레포 ADR-026): `board.json` · 머지 판정 · 그림 파일만 그리기 · 직접 그리는 화면 · 스킬 사본 없음 (← 4. 고른 안과 버린 안)
 
 ### 대안
@@ -63,6 +65,7 @@
 - 보는 칸이 mermaid를 바꿈: 무거운 변환기가 보는 칸 실행에 든다 (← 4. 고른 안과 버린 안)
 - curses: `addstr`이 ANSI 신호를 글자로 찍어 glow 출력을 색 쌍으로 다시 옮겨야 하고, Kitty 신호가 화면 기록과 어긋난다 (← 4. 고른 안과 버린 안)
 - 레포 스킬 사본: herdr를 업데이트하면 사본이 낡는다 (← 4. 고른 안과 버린 안)
+- 구현 칸을 「뒤」 탭에: 검증과 구현을 한 화면에서 못 본다(사용자 말) (← 4. 고른 안과 버린 안)
 
 ### 결과
 
