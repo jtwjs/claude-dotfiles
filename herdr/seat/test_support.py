@@ -323,10 +323,15 @@ class FakeGh:
         (self.root / repo).mkdir(exist_ok=True)
         (self.root / repo / "release.json").write_text(json.dumps([{"sha": sha}]), encoding="utf-8")
 
-    def answer_commits(self, repo: str, shas: list) -> None:
-        """최신부터 커밋 목록(`gh api …commits?per_page=100`) 답."""
+    def answer_commits(self, repo: str, shas: list, parents: dict = None) -> None:
+        """최신부터 커밋 목록(`gh api …commits?per_page=100`) 답. 항목마다 gh 꼴 그대로 parents([{sha}])가 있다.
+        parents를 안 주면 한 줄로 이어진다(각 커밋의 부모 = 목록의 다음 커밋). 주면 {sha: [부모 sha …]}."""
         (self.root / repo).mkdir(exist_ok=True)
-        (self.root / repo / "commits.json").write_text(json.dumps([{"sha": s} for s in shas]), encoding="utf-8")
+        rows = []
+        for i, s in enumerate(shas):
+            ps = (parents or {}).get(s, [shas[i + 1]] if i + 1 < len(shas) else [])
+            rows.append({"sha": s, "parents": [{"sha": p} for p in ps]})
+        (self.root / repo / "commits.json").write_text(json.dumps(rows), encoding="utf-8")
 
     def set_mode(self, mode) -> None:
         """None · "fail" · "garbage"."""

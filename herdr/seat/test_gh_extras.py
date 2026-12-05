@@ -39,7 +39,30 @@ class Given_빈_값과_경계(unittest.TestCase):
         self.assertEqual(seat.count_newer(["a1"], "a1"), 0)
 
 
+def chain(rows):
+    """[(sha, [부모 …]), …] → gh api 커밋 목록 꼴."""
+    return [{"sha": s, "parents": [{"sha": p} for p in ps]} for s, ps in rows]
+
+
+# main 머지 커밋 M이 브랜치 커밋 b1~b3을 데려왔다. 날짜 순 목록은 7줄이지만 first-parent로는 M → c2 → c1 → r1
+MERGED = chain([("M", ["c2", "b3"]), ("b3", ["b2"]), ("b2", ["b1"]), ("b1", ["c2"]), ("c2", ["c1"]), ("c1", ["r1"]),
+                ("r1", ["c0"])])
+
+
 class Given_비정상_입력(unittest.TestCase):
+    def test_first_parent_길이_끊기거나_꼴이_틀리면_None이다(self):
+        """seat-panel step 13: 하네스 릴리스 대기는 first-parent 걸음 수."""
+        self.assertIsNone(seat.count_first_parent(MERGED, None))
+        self.assertIsNone(seat.count_first_parent([], "r1"))
+        self.assertIsNone(seat.count_first_parent(MERGED, "없는-sha"), "목록 밖으로 나가면 모름")
+        self.assertIsNone(seat.count_first_parent(MERGED, "b2"), "브랜치 커밋은 first-parent 길에 없다")
+        self.assertEqual(seat.count_first_parent(MERGED, "M"), 0)
+        self.assertEqual(seat.count_first_parent(MERGED, "r1"), 3)
+        for bad in ([{"sha": "M"}], [{"sha": "M", "parents": "c2"}], [{"sha": "M", "parents": [{}]}], ["M"],
+                    [{"sha": "M", "parents": [{"sha": "M"}]}]):
+            with self.subTest(bad=bad):
+                self.assertIsNone(seat.count_first_parent(bad, "r1"))
+
     def test_깨진_기록_줄은_건너뛴다(self):
         t = NOW
         wakes = [{"kind": "delivered"},                                         # 시각 · entries 없음
@@ -124,6 +147,19 @@ class Given_상태가_바뀐_뒤(TmpCase):
         gh.answer_release("claude-harness", "없는-sha")
         lost = seat.gh_scan(conf, None, NOW)
         self.assertEqual(lost["harness"], {"unreleased": None}, "릴리스 커밋이 목록 100개 밖이면 모름")
+
+    def test_릴리스_대기는_머지_커밋_PR을_하나로_센다(self):
+        """seat-panel step 13: 커밋 31 · PR 5였던 실측(머지 커밋 PR 하나가 커밋 26개). 글은 「릴리스 대기 PR」."""
+        harness = make_repo(self.tmp, "claude-harness")
+        gh = FakeGh(self.tmp)
+        gh.answer_release("claude-harness", "r1")
+        gh.answer_commits("claude-harness", ["M", "b3", "b2", "b1", "c2", "c1", "r1", "c0"],
+                          parents={"M": ["c2", "b3"], "b1": ["c2"]})
+        self.env(gh.env())
+        r = seat.gh_scan({"seat": real(self.tmp / "seat"), "repos": [real(harness)], "vault": None}, None, NOW)
+        self.assertEqual(r["harness"], {"unreleased": 3})
+        self.assertEqual([c["args"] for c in gh.calls() if c["args"][0] == "api"], [RELEASE_API, COMMITS_API],
+                         "gh 호출은 그대로")
 
     def test_최근_일은_깨움_시작_닫힘_머지를_시각_순_마지막_6개로_낸다(self):
         t = NOW

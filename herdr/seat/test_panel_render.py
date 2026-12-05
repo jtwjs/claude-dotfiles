@@ -105,6 +105,20 @@ class Given_빈_값과_경계(unittest.TestCase):
                          "지휘 자리 프로젝트는 사람 몫이 있을 때만")
 
 
+    def test_기다린_시간은_60분_하루를_경계로_분_시간_일이다(self):
+        """seat-panel step 13 (wait-age): 「11308분」 → 「7일」. 버림."""
+        for minutes, want in ((0, "0분"), (59, "59분"), (60, "1시간"), (119, "1시간"), (1439, "23시간"),
+                              (1440, "1일"), (11308, "7일")):
+            with self.subTest(minutes=minutes):
+                q = dict(MODEL["finn"][3], since=AT - minutes * 60 - 5)
+                b = dict(MODEL["finn"][5], minutes=minutes)
+                texts = render(model(finn=[q, b]))[2]
+                self.assertTrue(any(f"❓ 시각 방향 · {want}" in t for t in texts), (want, texts))
+                self.assertTrue(any(t.endswith(f"❗ 승인 창 · {want}") for t in texts), (want, texts))
+        texts = render(model(finn=[dict(MODEL["finn"][3], since=AT + 600)]))[2]
+        self.assertTrue(any("❓ 시각 방향 · 0분" in t for t in texts), "since가 지금보다 뒤면 0분")
+
+
 class Given_비정상_입력(unittest.TestCase):
     def test_바깥_글의_제어_신호는_지우고_우리_링크만_남는다(self):
         evil = "\x1b]52;c;ZXZpbA==\x07\x1b[2J\x1b]8;;http://evil\x1b\\\x9b31m"
