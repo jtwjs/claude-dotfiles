@@ -8,7 +8,7 @@ import re
 import time
 import unittest
 
-from test_view_app import ViewTest, ask, q_item
+from test_view_app import ViewTest, q_item
 
 try:
     import seat
@@ -84,10 +84,9 @@ class 신호_거르기_2회차(unittest.TestCase):
 
 class Given_바깥_글(ViewTest):
     def test_질문_글에_든_신호도_Finn_차례_탭에_나가지_않는다(self):
-        self.questions(ask("F1", "제목" + OSC52, [("A", "가" + TITLE), ("B", "나")], "A", "이유" + OSC52))
-        self.board(finn=[q_item("F1", "제목" + OSC52)])
+        self.board(finn=[q_item("F1", "제목" + OSC52 + TITLE)])
         v = self.view()
-        self.assertIsNotNone(v.wait_text("답: 지휘 채팅에 「F1 A」"), v.text())
+        self.assertIsNotNone(v.wait_text("제목"), v.text())
         v.pump(1.0)
         self.assertNotIn(b"\x1b]52;", v.raw)
         self.assertNotIn(b"\x1b]0;", v.raw)

@@ -263,5 +263,34 @@ class Given_대화_기록이_있을_때(BoardTest):
         self.assertIsNotNone(head, self.board_text())
 
 
+class Given_board_json(BoardTest):
+    LONG = ("--timeout-min", "15")
+
+    def test_상태판이_board_json을_쓴다(self):
+        self.up(*self.LONG, *FAST)
+        self.track()
+        path = self.s.state / "board.json"
+
+        def has_track():
+            try:
+                m = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return None
+            return m if any(t.get("name") == "alpha-verify" for t in m.get("tracks", [])) else None
+        model = self.s.wait_for(has_track, timeout=10)
+        self.assertIsNotNone(model, path.read_text(encoding="utf-8") if path.exists() else "board.json 없음")
+        self.assertLess(abs(model["at"] - time.time()), 30)
+        self.assertEqual(model["conductor"]["name"], "conductor-seat")
+        self.assertEqual(sorted(model["wakes"]), ["idle", "today", "unknown"])
+        self.assertEqual(model["finn"], [])
+        self.assertIsNone(model["cleanup"], "지휘 설정이 없으면 정리는 None")
+        track = next(t for t in model["tracks"] if t["name"] == "alpha-verify")
+        self.assertEqual((track["track"], track["role"]), ("alpha", "verify"))
+        self.assertEqual(os.path.realpath(track["worktree"]), os.path.realpath(str(self.s.work)))
+        for _ in range(20):  # 바꿔 쓰는 중에도 늘 온전한 JSON이다(같은 폴더 임시 파일 → os.replace)
+            json.loads(path.read_text(encoding="utf-8"))
+            time.sleep(0.05)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -124,12 +124,9 @@ class Given_실패_경로(ViewTest):
 
 class Given_상태가_바뀐_뒤(ViewTest):
     def test_새로_들어온_질문에_새_표시가_있다(self):
-        f1 = ask("F1", "처음 질문", [("A", "가"), ("B", "나")], "A", "이유 하나")
-        self.questions(f1)
         self.board(finn=[q_item("F1", "처음 질문")])
         v = self.view()
         self.assertIsNotNone(v.wait_text("처음 질문"), v.text())
-        self.questions(ask("F2", "나중 질문", [("A", "다"), ("B", "라")], "B", "이유 둘"))
         self.board(finn=[q_item("F1", "처음 질문"), q_item("F2", "나중 질문")])
         self.assertIsNotNone(v.wait_text("나중 질문"), v.text())
         self.assertTrue(v.line("나중 질문").rstrip().endswith("새"), v.text())
@@ -139,25 +136,10 @@ class Given_상태가_바뀐_뒤(ViewTest):
         self.assertIsNotNone(got, v.text())
 
 
-class Given_다른_쓰기가_섞였을_때(ViewTest):
-    def test_보는_칸이_도는_동안_질문_파일에_줄이_붙어도_다시_읽는다(self):
-        (self.state / "questions.jsonl").write_text("", encoding="utf-8")
-        self.board(finn=[q_item("F2", "나중에 적힌 질문")])
-        v = self.view()
-        self.assertIsNotNone(v.wait_text("나중에 적힌 질문"), v.text())
-        v.pump(1.5)
-        self.assertNotIn("옵션알파", v.text())
-        self.questions(ask("F2", "나중에 적힌 질문", [("A", "옵션알파"), ("B", "옵션베타")], "A", "다시 읽기"))
-        self.assertIsNotNone(v.wait_text("옵션알파", timeout=6), v.text())  # 키를 누르지 않았다
-
-
 class Given_그_밖(ViewTest):
-    def test_트랙을_멈춘_질문이_맨_위이고_고르면_선택지_추천_이유가_펼쳐진다(self):
-        self.questions(
-            ask("F3", "릴리스 할까요", [("A", "지금"), ("B", "다음 주")], "B", "기다릴 것이 있다",
-                track="claude-dotfiles-harness-x"),
-            ask("F2", "설계서 그리기", [("A", "표준 라이브러리로 직접"), ("B", "리치 설치"), ("C", "글로우 설치")], "A",
-                "설치 단계가 늘지 않는다", blocks=True))
+    def test_트랙을_멈춘_질문이_맨_위이고_자세히는_board_json_글만이다(self):
+        self.questions(ask("F2", "설계서 그리기", [("A", "표준 라이브러리로 직접")], "A", "설치 단계가 늘지 않는다",
+                           blocks=True))  # 질문 파일이 있어도 읽지 않는다
         self.board(finn=[
             {"kind": "pr", "repo": "claude-harness", "number": 186, "title": "정리 줄"},
             {"kind": "blocked", "name": "claude-dotfiles-seat-view-impl", "minutes": 4},
@@ -165,7 +147,8 @@ class Given_그_밖(ViewTest):
             q_item("F2", "설계서 그리기", blocks=True),
         ])
         v = self.view()
-        self.assertIsNotNone(v.wait_text("답: 지휘 채팅에 「F2 A」"), v.text())
+        self.assertIsNotNone(v.wait_text("설계서 그리기"), v.text())
+        v.pump(1.5)
         rows = v.text().splitlines()
         idx = lambda word: next(i for i, l in enumerate(rows) if word in l)
         f2 = rows[idx("설계서 그리기")]
@@ -177,11 +160,8 @@ class Given_그_밖(ViewTest):
         self.assertLess(idx("설계서 그리기"), idx("릴리스 할까요"))
         self.assertLess(idx("릴리스 할까요"), idx("claude-dotfiles-seat-view-impl"))
         self.assertLess(idx("claude-dotfiles-seat-view-impl"), idx("#186"))
-        rec = v.line("표준 라이브러리로 직접")
-        self.assertIsNotNone(rec, v.text())
-        self.assertIn("← 추천", rec)
-        self.assertNotIn("← 추천", v.line("리치 설치") or "")
-        self.assertIsNotNone(v.line("이유: 설치 단계가 늘지 않는다"), v.text())
+        for word in ("표준 라이브러리로 직접", "← 추천", "이유:", "답: 지휘 채팅에", "질문 파일"):
+            self.assertNotIn(word, v.text())
 
     def test_어떤_키를_눌러도_질문_파일과_상태_폴더가_그대로다(self):
         wt = self.worktree("wt-ro")
