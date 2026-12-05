@@ -120,9 +120,9 @@
     {
       "step": 17,
       "name": "review-fix-viewer",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 19219b2"
+      "summary": "테스트 19219b2 · 재판정 테스트 7a1117b · 구현 2aabc0e — 화면 줄은 Viewer.frame에서 safe_term(색 SGR · 링크 OSC 8만 남김) 뒤 자름, SVG는 img/ 임시 파일에 쓰고 PNG일 때만 캐시 이름으로 옮김(예외 · SIGTERM이면 자식을 기다린 뒤 지움), 화면 · 그림 신호는 _write_all로 끝까지 씀. 재판정: step 14 테스트가 rsvg -o 자리를 캐시 이름으로 묶어 step 17 스펙과 부딪힘(구현 세션 알림) → 검증 세션 스펙 실수, 테스트를 「같은 폴더 . 임시 파일 · 끝나면 캐시만 남음」으로 고침. 판정 둘 통과(step 테스트 231개 155초). 리뷰 재현 다시 돌림: 끊긴 변환 뒤 img/ 비어 있음 · 다음 열기는 다시 변환. 테스트로 못 잡는 길: 끝낼 때 pty가 꽉 차 있으면 되돌리기 신호 쓰기가 기다림(전에는 일부를 잃음)"
     }
   ],
   "reviews": [
