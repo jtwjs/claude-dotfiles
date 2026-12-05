@@ -54,7 +54,7 @@ class Given_빈_세션에서_up(SessionTest):
         self.assertEqual(sorted(t["label"] for t in self.s.tabs()), sorted(["지휘", "트랙", "뒤"]))
         command_panes = self.s.panes_in("지휘")
         self.assertEqual(len(command_panes), 2)
-        conductor = self.s.agent("conductor")
+        conductor = self.s.agent("conductor-seat")
         self.assertIsNotNone(conductor)
         self.assertIn(conductor["pane_id"], [p["pane_id"] for p in command_panes])
 
@@ -72,10 +72,36 @@ class Given_빈_세션에서_up(SessionTest):
         self.assertEqual(len(starts), 1)
         line = starts[0]
         self.assertEqual((line["name"], line["track"], line["cwd"]),
-                         ("conductor", None, os.path.realpath(str(self.s.work))))
+                         ("conductor-seat", None, os.path.realpath(str(self.s.work))))
         self.assertRegex(line["session_id"], UUID)
-        self.assertEqual(line["pane_id"], self.s.agent("conductor")["pane_id"])
+        self.assertEqual(line["pane_id"], self.s.agent("conductor-seat")["pane_id"])
         self.assertIsNotNone(datetime.fromisoformat(line["started_at"]).tzinfo)
+
+    def test_up은_claude_세션_이름을_herdr_이름과_같은_conductor_seat로_준다(self):
+        r = self.s.seat("up", "--cwd", str(self.s.work), "--", "--model", "haiku")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        sid = next(l["session_id"] for l in self.s.ledger() if l.get("role") == "conductor")
+        self.assertIn(f"claude --session-id {sid} -n conductor-seat --model haiku", self.s.fake_lines())
+
+    def test_conductor를_주면_herdr_이름과_claude_세션_이름이_그_값이다(self):
+        r = self.s.seat("up", "--cwd", str(self.s.work), "--conductor", "boss")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIsNotNone(self.s.agent("boss"))
+        self.assertIsNone(self.s.agent("conductor-seat"))
+        sid = next(l["session_id"] for l in self.s.ledger() if l.get("role") == "conductor")
+        self.assertEqual(next(l["name"] for l in self.s.ledger() if l.get("role") == "conductor"), "boss")
+        self.assertIn(f"claude --session-id {sid} -n boss", self.s.fake_lines())
+
+
+class Given_claude_인자에_이름을_직접_줄_때(SessionTest):
+    def test_n이나_name을_직접_주면_아무것도_만들지_않고_2다(self):
+        for extra in (["-n", "x"], ["--name", "x"], ["--name=x"]):
+            with self.subTest(extra=extra):
+                r = self.s.seat("up", "--cwd", str(self.s.work), "--", *extra)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn("--conductor", r.stderr)
+                self.assertEqual(self.s.workspaces(), [])
+                self.assertEqual(self.s.fake_lines(), [])
 
 
 class Given_seat가_떠_있을_때_track(SessionTest):
