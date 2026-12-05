@@ -63,15 +63,16 @@
     {
       "step": 9,
       "name": "panel-render",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 f83c2de"
+      "summary": "테스트 f83c2de · 구현 cb52706 · 오른쪽 칸 그리기 render_panel(묶음 · 번호 · 표식 · OSC 8 링크 · 자르기 순서) · _epoch_of 코어로 옮김"
     },
     {
       "step": 10,
       "name": "panel-app",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 a8877ea"
     },
     {
       "step": 11,
