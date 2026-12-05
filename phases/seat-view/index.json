@@ -35,9 +35,9 @@
     {
       "step": 5,
       "name": "cleanup-scan",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 c9559fd"
+      "summary": "테스트 c9559fd · 구현 0dc5e2b — 지휘 설정 읽기 · 머지된 worktree 찾기 · 검사 수, 판정 둘 통과(전체 176개). 실제 지휘 설정으로 한 번 돌림: 레포 4개 4.0초 · PR 0 · 후보 0 · 검사 0/2. 구현 선택: worktree list 실패 레포는 gh도 건너뜀, git status 실패는 바뀐 것으로 봄, 경로는 realpath로 비교"
     },
     {
       "step": 6,
