@@ -107,7 +107,8 @@
       "step": 13,
       "name": "viewer-design-glow",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 b6c4b38"
     },
     {
       "step": 14,
