@@ -128,7 +128,8 @@
       "step": 18,
       "name": "review-fix-filter",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 2ae3c1c"
     }
   ],
   "reviews": [
