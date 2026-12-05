@@ -111,7 +111,7 @@ class GlowViewTest(ViewTest):
         self.board(tracks=[self.track(wt)])
         v = self.view(cols=cols)
         self.assertIsNotNone(v.wait_text("[Finn 차례]"), v.text())
-        v.send("tab")
+        v.send("tab", "enter")
         self.assertIsNotNone(v.wait_text("[설계서]"), v.text())
         return v
 
@@ -144,9 +144,9 @@ class Given_상태가_바뀐_뒤(GlowViewTest):
     def test_같은_너비로_다시_열면_glow를_다시_부르지_않는다(self):
         v = self.open_doc("# 캐시\n\n본문\n")
         self.assertIsNotNone(v.wait_text("GLOW:본문"), v.text())
-        v.send("tab")
+        v.send("esc", "esc")
         self.assertIsNotNone(v.wait_for(lambda t: "[Finn 차례]" in t.splitlines()[0]), v.text())
-        v.send("tab")
+        v.send("tab", "enter")
         self.assertIsNotNone(v.wait_text("GLOW:본문"), v.text())
         v.pump(1.0)
         self.assertEqual(len(self.calls()), 1, self.calls())
