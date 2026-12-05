@@ -71,7 +71,8 @@
       "step": 10,
       "name": "track-tabs",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 c3345e9"
     },
     {
       "step": 11,
