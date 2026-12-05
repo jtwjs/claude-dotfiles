@@ -533,6 +533,19 @@ def phase_text(entries) -> str:
     return f"{progress_bar(p['done'], p['total'])} {p['done']}/{p['total']} {p['current']}".rstrip()
 
 
+_PHASE_HEAD_RE = re.compile(r"[▓░]+ \d+/\d+")
+
+
+def sidebar_step(phase: str, minutes: int) -> str:
+    """사이드바 $step 글: 막대 · 완료/전체 · 몇 분째. step 이름은 뺀다(기본 폭 26칸에서 잘려서).
+    몇 분째는 상태판 트랙 줄 「n분」과 같은 값이다. 단계를 못 읽으면 몇 분째만."""
+    parts = str(phase or "").split(" ")
+    head = " ".join(parts[:2])
+    if len(parts) >= 2 and _PHASE_HEAD_RE.fullmatch(head):
+        return f"{head} {minutes}분"
+    return f"{minutes}분"
+
+
 _CONDUCTOR_WORD = {"idle": "쉼", "done": "쉼", "working": "일함", "blocked": "승인 창", "unknown": "?"}
 _TRACK_MARK = {"working": "▶", "idle": "·", "done": "✓", "blocked": "!", "unknown": "?"}
 
@@ -1516,7 +1529,7 @@ class BoardLoop:
             phase = self._phase(cwd)
             waiting_word = "승인 창" if row["status"] == "blocked" else ("답 대기" if row.get("waiting") else "")
             if row.get("pane_id"):
-                self._report_meta(row["pane_id"], phase, waiting_word, now, warnings)
+                self._report_meta(row["pane_id"], sidebar_step(phase, row["minutes"]), waiting_word, now, warnings)
             tracks.append({
                 "name": name,
                 "track": start.get("track") or name,
