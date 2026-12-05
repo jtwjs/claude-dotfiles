@@ -4,4 +4,6 @@
 
 # p10k 프롬프트 아이콘용 Nerd Font (iTerm2와 같은 글꼴 · 크기)
 font-family = "MesloLGS NF"
+# 한글은 D2Coding으로 (앞 글꼴에 없는 글자를 뒤 글꼴이 채운다)
+font-family = "D2Coding"
 font-size = 13
