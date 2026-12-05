@@ -316,6 +316,57 @@ def close_record(start: dict, total: int, last_ts, now: float) -> dict:
     }
 
 
+LABEL_RE = re.compile(r"F([1-9][0-9]*)")
+
+
+def questions_state(lines) -> dict:
+    """질문 파일 줄 → asks(이름표 → 질문 줄) · closed(이름표 → 처음 닫은 줄) · bad(못 읽은 줄 수)."""
+    asks: Dict[str, dict] = {}
+    closed: Dict[str, dict] = {}
+    bad = 0
+    for line in lines:
+        if not str(line).strip():
+            continue
+        try:
+            obj = json.loads(line)
+        except (ValueError, TypeError):
+            bad += 1
+            continue
+        if not isinstance(obj, dict) or not obj.get("type") or not obj.get("label"):
+            bad += 1
+            continue
+        kind, label = obj["type"], obj["label"]
+        if kind == "ask":
+            asks.setdefault(label, obj)
+        elif kind in ("answer", "withdraw"):
+            closed.setdefault(label, obj)
+    return {"asks": asks, "closed": closed, "bad": bad}
+
+
+def open_questions(state: dict) -> list:
+    return [q for label, q in state["asks"].items() if label not in state["closed"]]
+
+
+def next_label(state: dict) -> str:
+    nums = [int(m.group(1)) for m in (LABEL_RE.fullmatch(str(k)) for k in state["asks"]) if m]
+    return f"F{max(nums, default=0) + 1}"
+
+
+def validate_ask(fields: dict) -> Optional[str]:
+    for k in ("track", "repo", "title", "question"):
+        if not str(fields.get(k) or "").strip():
+            return f"--{k}가 비었다"
+    options = fields.get("options") or []
+    if len(options) < 2:
+        return "선택지(--option)가 2개 이상이어야 한다"
+    keys = [o.get("key") for o in options]
+    if len(set(keys)) != len(keys):
+        return f"선택지 키가 겹친다: {keys}"
+    if fields.get("recommend") not in keys:
+        return f"추천 {fields.get('recommend')!r}이 선택지 키 {keys}에 없다"
+    return None
+
+
 def _load_claude_json(text: str) -> dict:
     obj = json.loads(text)  # 깨진 JSON이면 JSONDecodeError(ValueError)
     if not isinstance(obj, dict) or not isinstance(obj.get("projects"), dict):
@@ -970,12 +1021,118 @@ def cmd_board(h: Herdr, a) -> int:
         return 0
 
 
+def _questions_path() -> str:
+    return os.path.join(_state_dir(), "questions.jsonl")
+
+
+def _questions() -> dict:
+    return questions_state(_read_lines(_questions_path()))
+
+
+def _tilde(path: str) -> str:
+    home = os.path.expanduser("~").rstrip("/")
+    if home and (path == home or path.startswith(home + "/")):
+        return "~" + path[len(home):]
+    return path
+
+
+def cmd_ask(a) -> int:
+    options = []
+    for opt in a.option or []:
+        if not 2 <= len(opt) <= 3:
+            _warn(f"--option은 <키> <글> [<고르면 생기는 일>]이다: {opt}")
+            return 2
+        o = {"key": opt[0], "text": opt[1]}
+        if len(opt) == 3:
+            o["effect"] = opt[2]
+        options.append(o)
+    fields = {"track": a.track, "repo": a.repo, "title": a.title, "question": a.question,
+              "options": options, "recommend": a.recommend}
+    err = validate_ask(fields)
+    if err:
+        _warn(err)
+        return 2
+    label = next_label(_questions())
+    row = {"type": "ask", "label": label, "at": _now_iso(), **fields, "reason": a.reason}
+    if a.doc:
+        row["doc"] = _tilde(a.doc)
+    row["blocks"] = bool(a.blocks)
+    _append_jsonl(_questions_path(), row)
+    print(label)
+    return 0
+
+
+def _open_ask(state: dict, label: str) -> Optional[dict]:
+    q = state["asks"].get(label)
+    if q is None:
+        _warn(f"모르는 이름표다: {label}")
+        return None
+    if label in state["closed"]:
+        _warn(f"이미 닫힌 질문이다: {label} ({state['closed'][label].get('type')})")
+        return None
+    return q
+
+
+def cmd_answer(a) -> int:
+    q = _open_ask(_questions(), a.label)
+    if q is None:
+        return 1
+    keys = [o.get("key") for o in q.get("options") or []]
+    if a.key not in keys:
+        _warn(f"{a.label}의 선택지 {keys}에 {a.key!r}가 없다")
+        return 1
+    _append_jsonl(_questions_path(), {"type": "answer", "label": a.label, "at": _now_iso(),
+                                      "choice": a.key, "reason": a.reason, "by": a.by})
+    return 0
+
+
+def cmd_withdraw(a) -> int:
+    if _open_ask(_questions(), a.label) is None:
+        return 1
+    _append_jsonl(_questions_path(), {"type": "withdraw", "label": a.label, "at": _now_iso(),
+                                      "reason": a.reason})
+    return 0
+
+
+def cmd_label(a) -> int:
+    state = _questions()
+    q = state["asks"].get(a.label)
+    if q is None:
+        _warn(f"모르는 이름표다: {a.label}")
+        return 1
+    out = {k: q.get(k) for k in ("label", "track", "repo", "title", "doc", "options", "recommend")}
+    out["blocks"] = bool(q.get("blocks"))
+    out["open"] = a.label not in state["closed"]
+    print(json.dumps(out, ensure_ascii=False))
+    return 0
+
+
+QUESTION_CMDS = {"ask": cmd_ask, "answer": cmd_answer, "withdraw": cmd_withdraw, "label": cmd_label}
+
+
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="seat.py", description="herdr 지휘 자리")
     sub = p.add_subparsers(dest="cmd", required=True)
     up = sub.add_parser("up", help="seat 워크스페이스와 지휘 · 상태판 칸을 만든다")
     tr = sub.add_parser("track", help="트랙 칸을 띄운다")
     bd = sub.add_parser("board", help="상태판")
+    ask = sub.add_parser("ask", help="질문 파일에 질문을 쓰고 이름표를 낸다")
+    for k in ("track", "repo", "title", "question", "recommend"):
+        ask.add_argument(f"--{k}", required=True)
+    ask.add_argument("--option", action="append", nargs="+", metavar="KEY TEXT [EFFECT]")
+    ask.add_argument("--reason", default="")
+    ask.add_argument("--doc")
+    ask.add_argument("--blocks", action="store_true")
+    ans = sub.add_parser("answer", help="질문에 답을 적는다")
+    ans.add_argument("label")
+    ans.add_argument("key")
+    ans.add_argument("--reason", default="")
+    ans.add_argument("--by", default="사용자", choices=("사용자", "AI 추천 수용"))
+    wd = sub.add_parser("withdraw", help="질문을 물린다")
+    wd.add_argument("label")
+    wd.add_argument("--reason", default="")
+    lb = sub.add_parser("label", help="이름표의 질문을 JSON으로 낸다")
+    lb.add_argument("label")
     for sp in (up, tr, bd):
         sp.add_argument("--session")
     for sp in (up, tr):
@@ -998,6 +1155,8 @@ def main(argv) -> int:
         argv, claude_args = argv[:i], argv[i + 1:]
     a = _parser().parse_args(argv)
     a.claude_args = claude_args
+    if a.cmd in QUESTION_CMDS:  # herdr를 부르지 않아 칸 밖에서도 돈다
+        return QUESTION_CMDS[a.cmd](a)
     if a.cmd == "up" and any(x in ("-n", "--name") or x.startswith("--name=") for x in claude_args):
         _warn("claude 세션 이름은 herdr 이름과 같게 seat가 준다. -n 대신 --conductor로 정한다")
         return 2
