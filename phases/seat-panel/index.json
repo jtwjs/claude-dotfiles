@@ -8,7 +8,8 @@
       "step": 1,
       "name": "drop-viewer-docs",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 87dddd1"
     },
     {
       "step": 2,
