@@ -760,6 +760,14 @@ def parse_worktrees(porcelain: str) -> list:
     return out
 
 
+def head_branch(local: str, upstream_ref: Optional[str]) -> str:
+    """머지된 PR을 찾을 브랜치 이름. upstream이 refs/remotes/<원격>/<이름>이면 <이름>, 아니면 로컬 이름."""
+    parts = (upstream_ref or "").split("/", 3)
+    if len(parts) == 4 and parts[0] == "refs" and parts[1] == "remotes" and parts[3]:
+        return parts[3]
+    return local
+
+
 def cleanup_candidates(worktrees: list, merged: dict, dirty: set, seat_dir: str,
                        unfinished: frozenset = frozenset()) -> list:
     """주 worktree 아님 · 지휘 자리 아님 · 잠기지 않음 · 바뀐 파일 없음 · 머지된 PR 머리와 HEAD가 같음 ·
@@ -1696,13 +1704,19 @@ def gh_scan(conf: dict, prev: Optional[dict], now: float) -> dict:
             worktrees = parse_worktrees(porcelain)
             for w in worktrees:
                 w["path"] = os.path.realpath(w["path"])
+            upstream: Dict[str, str] = {}
+            refs = _run(["git", "-C", repo, "for-each-ref", "--format=%(refname:lstrip=2)%09%(upstream)", "refs/heads"])
+            for line in (refs or "").splitlines():
+                local, _, up = line.partition("\t")
+                upstream[local] = up
             merged: Dict[str, str] = {}
             dirty = set()
             unfinished = set()
             for w in worktrees:
                 if w["main"] or not w["branch"]:
                     continue
-                got = _gh_json(["pr", "list", "--head", w["branch"], "--state", "merged",
+                head = head_branch(w["branch"], upstream.get(w["branch"]))
+                got = _gh_json(["pr", "list", "--head", head, "--state", "merged",
                                 "--json", "number,headRefOid,mergedAt", "--limit", "1"], repo)
                 if got and isinstance(got[0], dict) and got[0].get("headRefOid"):
                     merged[w["branch"]] = got[0]["headRefOid"]
