@@ -362,57 +362,6 @@ def close_record(start: dict, total: int, last_ts, now: float) -> dict:
     }
 
 
-LABEL_RE = re.compile(r"F([1-9][0-9]*)")
-
-
-def questions_state(lines) -> dict:
-    """질문 파일 줄 → asks(이름표 → 질문 줄) · closed(이름표 → 처음 닫은 줄) · bad(못 읽은 줄 수)."""
-    asks: Dict[str, dict] = {}
-    closed: Dict[str, dict] = {}
-    bad = 0
-    for line in lines:
-        if not str(line).strip():
-            continue
-        try:
-            obj = json.loads(line)
-        except (ValueError, TypeError):
-            bad += 1
-            continue
-        if not isinstance(obj, dict) or not obj.get("type") or not obj.get("label"):
-            bad += 1
-            continue
-        kind, label = obj["type"], obj["label"]
-        if kind == "ask":
-            asks.setdefault(label, obj)
-        elif kind in ("answer", "withdraw"):
-            closed.setdefault(label, obj)
-    return {"asks": asks, "closed": closed, "bad": bad}
-
-
-def open_questions(state: dict) -> list:
-    return [q for label, q in state["asks"].items() if label not in state["closed"]]
-
-
-def next_label(state: dict) -> str:
-    nums = [int(m.group(1)) for m in (LABEL_RE.fullmatch(str(k)) for k in state["asks"]) if m]
-    return f"F{max(nums, default=0) + 1}"
-
-
-def validate_ask(fields: dict) -> Optional[str]:
-    for k in ("track", "repo", "title", "question"):
-        if not str(fields.get(k) or "").strip():
-            return f"--{k}가 비었다"
-    options = fields.get("options") or []
-    if len(options) < 2:
-        return "선택지(--option)가 2개 이상이어야 한다"
-    keys = [o.get("key") for o in options]
-    if len(set(keys)) != len(keys):
-        return f"선택지 키가 겹친다: {keys}"
-    if fields.get("recommend") not in keys:
-        return f"추천 {fields.get('recommend')!r}이 선택지 키 {keys}에 없다"
-    return None
-
-
 def _load_claude_json(text: str) -> dict:
     obj = json.loads(text)  # 깨진 JSON이면 JSONDecodeError(ValueError)
     if not isinstance(obj, dict) or not isinstance(obj.get("projects"), dict):
@@ -667,20 +616,6 @@ def render_board(model: dict, width: int) -> str:
 
 
 # ---- 상태판 판정 규칙 (입출력 없음) ----
-
-def new_alerts(seen: set, open_qs: list, first: bool) -> Tuple[list, set]:
-    """처음 본 이름표 중 트랙을 멈추는 질문과 새 seen. 첫 바퀴면 울리지 않고 seen만 채운다."""
-    seen = set(seen)
-    alerts = []
-    for q in open_qs:
-        label = q.get("label")
-        if label in seen:
-            continue
-        seen.add(label)
-        if not first and q.get("blocks"):
-            alerts.append(q)
-    return alerts, seen
-
 
 _WORK_RES = (re.compile(r"\bseat\.py\s+(ask|track)\b"), re.compile(r"\bherdr\s+pane\s+close\b"))
 
@@ -1245,8 +1180,6 @@ class BoardLoop:
         self._gh: Optional[dict] = None  # 마지막 gh_scan 결과(메모리에만)
         self._gh_at: Optional[float] = None
         self._gh_thread: Optional[threading.Thread] = None
-        self._seen: set = set()  # 본 질문 이름표
-        self._first = True  # 첫 바퀴는 이미 있던 질문으로 울리지 않는다
         self._meta: Dict[str, Tuple[tuple, float]] = {}  # 칸 → (지난 보고 값, 보고 시각)
         self._cleanup_sig: Optional[tuple] = None  # (경로, 종류, 이유) 같은 이유가 이어지면 한 번만 쓴다
         self.conductor = conductor
@@ -1341,28 +1274,6 @@ class BoardLoop:
         return {"at": now, "conductor": None, "wakes": {"today": 0, "idle": 0, "unknown": 0},
                 "output_today": None, "warnings": warnings, "repo_prefixes": [], "finn": [], "tracks": [],
                 "cleanup": None, "gh": {"ok": True, "last_ok": None}}
-
-    def _questions(self, opened: list, warnings: List[str]) -> Tuple[list, set, dict]:
-        """(열린 질문, waiting 칸 이름들, restarts 칸 이름 → 닫힌 시각)."""
-        state = questions_state(_read_lines(os.path.join(self.state, "questions.jsonl")))
-        if state["bad"]:
-            warnings.append(f"질문 파일 {state['bad']}줄 못 읽음")
-        open_qs = open_questions(state)
-        names_of: Dict[str, set] = {}
-        for t in opened:
-            if t.get("track"):
-                names_of.setdefault(t["track"], set()).add(t.get("name"))
-        waiting = set()
-        for q in open_qs:
-            waiting |= names_of.get(q.get("track"), set())
-        closed_at: Dict[str, float] = {}
-        for label, row in state["closed"].items():
-            track = state["asks"].get(label, {}).get("track")
-            at = _epoch_of(row.get("at"))
-            if track and at is not None:
-                closed_at[track] = max(closed_at.get(track, at), at)
-        restarts = {name: at for track, at in closed_at.items() for name in names_of.get(track, set())}
-        return open_qs, waiting, restarts
 
     @staticmethod
     def _phase(cwd) -> str:
@@ -1493,16 +1404,11 @@ class BoardLoop:
             # 꼴이 다른 바퀴는 판정하지 않는다: tick 중간 예외로 구간 표시만 찍히고 알림이 빠지는 일을 막는다
             raise ValueError("agent list 꼴이 다르다")
         opened = open_tracks(ledger)
-        open_qs, waiting, restarts = self._questions(opened, warnings)
         tick = self.board.tick(agents, now, tracks={t.get("name") for t in opened},
-                               waiting=waiting, restarts=restarts,
+                               waiting=set(), restarts={},
                                track_of={t.get("name"): t.get("track") or t.get("name") for t in opened})
         for title, body in tick.notifications:
             self._notify(title, body, warnings)
-        alerts, self._seen = new_alerts(self._seen, open_qs, first=self._first)
-        self._first = False
-        for q in alerts:
-            self._notify("결정 대기", f"{q.get('label')} {q.get('track')}: {q.get('title')}", warnings)
 
         records = list(tick.records)
         if tick.prompt_line:
@@ -1575,9 +1481,6 @@ class BoardLoop:
                 "minutes": row["minutes"],
                 "worktree": _tilde(cwd) if isinstance(cwd, str) else None,
             })
-        for q in open_qs:
-            finn.append({"kind": "question", "label": q.get("label"), "track": q.get("track"),
-                         "title": q.get("title"), "blocks": bool(q.get("blocks"))})
         for pr in gh.get("prs") or []:
             finn.append(dict(pr, kind="pr"))
 
@@ -1814,90 +1717,11 @@ def verify_count(conf: dict) -> Tuple[int, int]:
     return verify_running(_ps_rows(), cmds), limit
 
 
-def _questions_path() -> str:
-    return os.path.join(_state_dir(), "questions.jsonl")
-
-
-def _questions() -> dict:
-    return questions_state(_read_lines(_questions_path()))
-
-
 def _tilde(path: str) -> str:
     home = os.path.expanduser("~").rstrip("/")
     if home and (path == home or path.startswith(home + "/")):
         return "~" + path[len(home):]
     return path
-
-
-def cmd_ask(a) -> int:
-    options = []
-    for opt in a.option or []:
-        if not 2 <= len(opt) <= 3:
-            _warn(f"--option은 <키> <글> [<고르면 생기는 일>]이다: {opt}")
-            return 2
-        o = {"key": opt[0], "text": opt[1]}
-        if len(opt) == 3:
-            o["effect"] = opt[2]
-        options.append(o)
-    fields = {"track": a.track, "repo": a.repo, "title": a.title, "question": a.question,
-              "options": options, "recommend": a.recommend}
-    err = validate_ask(fields)
-    if err:
-        _warn(err)
-        return 2
-    label = next_label(_questions())
-    row = {"type": "ask", "label": label, "at": _now_iso(), **fields, "reason": a.reason}
-    if a.doc:
-        row["doc"] = _tilde(a.doc)
-    row["blocks"] = bool(a.blocks)
-    _append_jsonl(_questions_path(), row)
-    print(label)
-    return 0
-
-
-def _open_ask(state: dict, label: str) -> Optional[dict]:
-    q = state["asks"].get(label)
-    if q is None:
-        _warn(f"모르는 이름표다: {label}")
-        return None
-    if label in state["closed"]:
-        _warn(f"이미 닫힌 질문이다: {label} ({state['closed'][label].get('type')})")
-        return None
-    return q
-
-
-def cmd_answer(a) -> int:
-    q = _open_ask(_questions(), a.label)
-    if q is None:
-        return 1
-    keys = [o.get("key") for o in q.get("options") or []]
-    if a.key not in keys:
-        _warn(f"{a.label}의 선택지 {keys}에 {a.key!r}가 없다")
-        return 1
-    _append_jsonl(_questions_path(), {"type": "answer", "label": a.label, "at": _now_iso(),
-                                      "choice": a.key, "reason": a.reason, "by": a.by})
-    return 0
-
-
-def cmd_withdraw(a) -> int:
-    if _open_ask(_questions(), a.label) is None:
-        return 1
-    _append_jsonl(_questions_path(), {"type": "withdraw", "label": a.label, "at": _now_iso(),
-                                      "reason": a.reason})
-    return 0
-
-
-def cmd_label(a) -> int:
-    state = _questions()
-    q = state["asks"].get(a.label)
-    if q is None:
-        _warn(f"모르는 이름표다: {a.label}")
-        return 1
-    out = {k: q.get(k) for k in ("label", "track", "repo", "title", "doc", "options", "recommend")}
-    out["blocks"] = bool(q.get("blocks"))
-    out["open"] = a.label not in state["closed"]
-    print(json.dumps(out, ensure_ascii=False))
-    return 0
 
 
 BAR_STALE_S = 10
@@ -2048,9 +1872,7 @@ class Viewer:
     def __init__(self):
         self.state = _state_dir()
         self.board_path = os.path.join(self.state, "board.json")
-        self.q_path = os.path.join(self.state, "questions.jsonl")
         self.board: Optional[dict] = None
-        self.questions = questions_state([])
         self._mtimes: Dict[str, Optional[float]] = {}
         self.selected: Optional[str] = None  # 고른 항목 열쇠(목록이 바뀌어도 같은 항목을 따라간다)
         self.initial: Optional[set] = None  # 켤 때 있던 질문 이름표
@@ -2064,7 +1886,7 @@ class Viewer:
             return None
 
     def reload(self) -> bool:
-        """두 파일 중 바뀐 것만 다시 읽는다. 돌려줌: 바뀌었나."""
+        """board.json이 바뀌었으면 다시 읽는다. 돌려줌: 바뀌었나."""
         changed = False
         m = self._mtime(self.board_path)
         if m != self._mtimes.get("board", -1):
@@ -2075,11 +1897,6 @@ class Viewer:
                 self.board = data if isinstance(data, dict) else None
             except (OSError, ValueError):
                 self.board = None
-            changed = True
-        m = self._mtime(self.q_path)
-        if m != self._mtimes.get("q", -1):
-            self._mtimes["q"] = m
-            self.questions = questions_state(_read_lines(self.q_path))
             changed = True
         if self.initial is None:
             self.initial = {i.get("label") for i in self.items() if i.get("kind") == "question"}
@@ -2162,31 +1979,7 @@ class Viewer:
             return [f"승인 창: {it.get('name')}", f"{it.get('minutes', 0)}분째 기다림"]
         if kind == "pr":
             return [f"머지 대기 PR: {it.get('repo')}#{it.get('number')}", str(it.get("title") or "")]
-        label = it.get("label")
-        ask = self.questions["asks"].get(label)
-        if ask is None:
-            return [f"{label} {it.get('title')}", "질문 파일에 아직 이 질문이 없다"]
-        out = [f"{label} {ask.get('title')}"]
-        if ask.get("question"):
-            out.append(str(ask.get("question")))
-        out.append("")
-        rec = ask.get("recommend")
-        for o in ask.get("options") or []:
-            if not isinstance(o, dict):
-                continue
-            line = f"  {o.get('key')}  {o.get('text')}"
-            if o.get("effect"):
-                line += f" — {o.get('effect')}"
-            if o.get("key") == rec:
-                line += "  ← 추천"
-            out.append(line)
-        out.append("")
-        out.append(f"이유: {ask.get('reason') or '-'}")
-        if label in self.questions["closed"]:
-            out.append(f"닫힘: {self.questions['closed'][label].get('type')}")
-        else:
-            out.append(f"답: 지휘 채팅에 「{label} {rec}」")
-        return out
+        return [f"{it.get('label')} {it.get('title')}"]
 
     def frame(self, width: int, rows: int, now: float) -> List[str]:
         lines = self._finn_lines(width, now)
@@ -2284,8 +2077,7 @@ def cmd_view(a) -> int:
         signal.signal(signal.SIGWINCH, prev_winch)
 
 
-LOCAL_CMDS = {"ask": cmd_ask, "answer": cmd_answer, "withdraw": cmd_withdraw, "label": cmd_label,
-                 "bar": cmd_bar, "view": cmd_view}
+LOCAL_CMDS = {"bar": cmd_bar, "view": cmd_view}
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -2294,23 +2086,6 @@ def _parser() -> argparse.ArgumentParser:
     up = sub.add_parser("up", help="seat 워크스페이스와 지휘 · 상태판 칸을 만든다")
     tr = sub.add_parser("track", help="트랙 칸을 띄운다")
     bd = sub.add_parser("board", help="상태판")
-    ask = sub.add_parser("ask", help="질문 파일에 질문을 쓰고 이름표를 낸다")
-    for k in ("track", "repo", "title", "question", "recommend"):
-        ask.add_argument(f"--{k}", required=True)
-    ask.add_argument("--option", action="append", nargs="+", metavar="KEY TEXT [EFFECT]")
-    ask.add_argument("--reason", default="")
-    ask.add_argument("--doc")
-    ask.add_argument("--blocks", action="store_true")
-    ans = sub.add_parser("answer", help="질문에 답을 적는다")
-    ans.add_argument("label")
-    ans.add_argument("key")
-    ans.add_argument("--reason", default="")
-    ans.add_argument("--by", default="사용자", choices=("사용자", "AI 추천 수용"))
-    wd = sub.add_parser("withdraw", help="질문을 물린다")
-    wd.add_argument("label")
-    wd.add_argument("--reason", default="")
-    lb = sub.add_parser("label", help="이름표의 질문을 JSON으로 낸다")
-    lb.add_argument("label")
     sub.add_parser("bar", help="탭 줄 오른쪽 한 줄(board.json만 읽는다)")
     sub.add_parser("view", help="보는 칸: Finn 차례(읽기 전용)")
     for sp in (up, tr, bd):
