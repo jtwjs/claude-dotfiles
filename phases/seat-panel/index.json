@@ -1,0 +1,81 @@
+{
+  "project": "claude-dotfiles",
+  "phase": "seat-panel",
+  "docs": "docs/seat-panel-2026-12-06",
+  "after": [],
+  "steps": [
+    {
+      "step": 1,
+      "name": "drop-viewer-docs",
+      "status": "pending",
+      "tdd": true
+    },
+    {
+      "step": 2,
+      "name": "drop-question-file",
+      "status": "pending",
+      "tdd": true
+    },
+    {
+      "step": 3,
+      "name": "phase-mine-only",
+      "status": "pending",
+      "tdd": true
+    },
+    {
+      "step": 4,
+      "name": "inbox-read",
+      "status": "pending",
+      "tdd": true
+    },
+    {
+      "step": 5,
+      "name": "thread-link",
+      "status": "pending",
+      "tdd": true
+    },
+    {
+      "step": 6,
+      "name": "board-left",
+      "status": "pending",
+      "tdd": true
+    },
+    {
+      "step": 7,
+      "name": "board-inbox-loop",
+      "status": "pending",
+      "tdd": true
+    },
+    {
+      "step": 8,
+      "name": "gh-extras",
+      "status": "pending",
+      "tdd": true
+    },
+    {
+      "step": 9,
+      "name": "panel-render",
+      "status": "pending",
+      "tdd": true
+    },
+    {
+      "step": 10,
+      "name": "panel-app",
+      "status": "pending",
+      "tdd": true
+    },
+    {
+      "step": 11,
+      "name": "layout-half",
+      "status": "pending",
+      "tdd": true
+    },
+    {
+      "step": 12,
+      "name": "real-env",
+      "status": "pending",
+      "tdd": false,
+      "kind": "measure"
+    }
+  ]
+}
