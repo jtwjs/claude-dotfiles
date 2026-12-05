@@ -1922,14 +1922,15 @@ def clip_ansi(line: str, width: int) -> str:
     return out + "…\x1b[0m"
 
 
-_SAFE_KEEP_RE = re.compile(r"\x1b\[[0-9;]*m|\x1b\]8;[^\x07\x1b]*;[^\x07\x1b]*(?:\x07|\x1b\\)")
+# OSC 8 링크는 칸마다 보이는 ASCII만 받는다(매개변수 칸엔 ; 없음 — 끝맺음 없는 ; 덩어리에서 시간이 제곱으로 늘지 않게)
+_SAFE_KEEP_RE = re.compile(r"\x1b\[[0-9;]*m|\x1b\]8;[\x20-\x3a\x3c-\x7e]*;[\x20-\x7e]*(?:\x07|\x1b\\)")
 _SAFE_DROP_RE = re.compile(
     r"\x1b\[[0-?]*[ -/]*[@-~]?"  # CSI(커서 · 화면 지우기 · 보고 요청 등)
     r"|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?"  # OSC(클립보드 52 · 창 제목 등)
     r"|\x1b[P_^X][\s\S]*?(?:\x1b\\|$)"  # DCS · APC(그림) · PM · SOS
     r"|\x1b[\s\S]?"  # 두 글자 ESC · 홀로 남은 ESC
 )
-_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
+_CTRL_RE = re.compile(r"[\x00-\x1f\x7f\x80-\x9f]")  # C0 · DEL · C1(8비트 CSI · OSC · ST 등)
 
 
 def safe_term(s: str) -> str:
