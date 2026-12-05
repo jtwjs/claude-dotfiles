@@ -116,7 +116,8 @@ class Given_실패_경로(InboxBoardTest):
                          questions=["{반쯤 쓴 줄", q(3, f"{TH}:q1", TH, at=iso(time.time() - 30))])
         self.up(*LONG, *FAST, "--gh-interval", "300")
         self.track()
-        m = self.wait_model(lambda m: any(f["kind"] == "question" for f in m.get("finn", [])))
+        m = self.wait_model(lambda m: any(f["kind"] == "question" and f.get("track") == "alpha"
+                                          for f in m.get("finn", [])))  # 트랙이 열린 뒤 바퀴를 기다린다
         self.assertIsNotNone(m, self.model())
         self.assertIn("Inbox 1줄 못 읽음", m["warnings"])
         self.assertTrue(self.s.wait_for(lambda: "Inbox 1줄 못 읽음" in self.board_text(), timeout=10),
