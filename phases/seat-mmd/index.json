@@ -9,16 +9,16 @@
     {
       "step": 1,
       "name": "mermaid-image",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": ""
+      "summary": "테스트 29b25e2 · 구현 b76a3f9. RED 7개(새 8개 중) 확인 뒤 통과, step 판정 255개 통과. mmdc 없거나 변환 실패면 mermaid 블록을 앞뒤 글과 한 덩어리로 glow(기존 테스트가 지키는 동작)"
     },
     {
       "step": 2,
       "name": "real-env",
-      "status": "pending",
+      "status": "completed",
       "tdd": false,
-      "summary": ""
+      "summary": "이 맥에 mmdc 없음. 진짜 PATH(glow 있음)로 seat-view 실제 설계서를 보는 칸에 띄움: 맨 위에 「mermaid 그림을 보려면 mmdc가 필요하다」 한 줄, 「전체 구조」 flowchart 코드가 glow로 그대로 보임"
     }
   ]
 }
