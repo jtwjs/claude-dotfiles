@@ -46,6 +46,13 @@
       "status": "completed",
       "tdd": true,
       "summary": "테스트 7a593cc · 구현 af5b455 · 보는 칸 기록 없음 머리를 내 차례로 · 죽은 _panel_head 지움"
+    },
+    {
+      "step": 7,
+      "name": "review-fix-2",
+      "status": "pending",
+      "tdd": true,
+      "summary": ""
     }
   ],
   "reviews": [
@@ -54,8 +61,12 @@
       "head": "999d8b90a31b195b453f4de5bef3dd4c7d38745a",
       "issues": [
         "보는 칸 board.json 없을 때 첫 줄이 옛 낱말 「Finn 차례」(머리 「내 차례」와 어긋남)",
-        "_panel_head 정의만 남은 죽은 코드"
-      ]
+        "_panel_head 정의만 남은 죽은 코드",
+        "W1 상태판 글이 칸 높이를 채우면 끝의 아래 지우기가 마지막 줄을 지움(herdr 실측)",
+        "W2 첫 열(트랙 이름 · 어디) 너비 상한 없음 — 좁은 칸에서 상태 · 숫자 키 열이 사라짐",
+        "칸이 낮아 잘린 줄의 스레드도 숫자 키로 열림"
+      ],
+      "deep": "code-reviewer 1회: 🔴 0 · 🟡 2 · 🟢 4(1 반영, 3 보류)"
     }
   ]
 }
