@@ -43,9 +43,9 @@
     {
       "step": 6,
       "name": "review-fix",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 7a593cc"
+      "summary": "테스트 7a593cc · 구현 af5b455 · 보는 칸 기록 없음 머리를 내 차례로 · 죽은 _panel_head 지움"
     }
   ],
   "reviews": [
