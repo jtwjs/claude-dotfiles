@@ -633,7 +633,9 @@ def render_board(model: dict, width: int) -> str:
     names = [_plain(_short_track(str(t.get("track") or ""), prefixes)) for t in tracks]
     phases = [_plain(t.get("phase") or "-") for t in tracks]
     if tracks:
-        name_w = max([display_width(n) for n in names] + [4]) + 2
+        # 긴 이름 하나가 상태 · 머문 시간 열을 칸 밖으로 밀어내지 않게 이름 열에 상한을 둔다
+        name_w = min(max([display_width(n) for n in names] + [4]) + 2,
+                     max(6, width - _BOARD_ROLE_W - _BOARD_STATE_W - _BOARD_STAY_W - 3))
         fixed = name_w + _BOARD_ROLE_W + _BOARD_STATE_W
         phase_w = max(3, min(max(display_width(p) for p in phases) + 2, width - fixed - _BOARD_STAY_W))
 
@@ -675,7 +677,9 @@ def board_frame(text: str, rows: int) -> str:
         lines.pop()
     lines = lines[:max(rows, 0)]
     body = "".join(f"\x1b[{i};1H\x1b[2K{l}\x1b[0m" for i, l in enumerate(lines, 1))
-    return body + f"\x1b[{len(lines) + 1};1H\x1b[J"
+    if len(lines) < rows:  # 칸을 다 채웠는데 아래를 지우면 마지막 줄이 지워진다(herdr 칸 실측)
+        body += f"\x1b[{len(lines) + 1};1H\x1b[J"
+    return body
 
 
 # ---- 오른쪽 칸: 내 일과 지난 일 (입출력 없음) ----
@@ -751,10 +755,22 @@ def render_panel(model: dict, width: int, rows: int, now: float) -> Tuple[List[s
     for f in items:
         track = f.get("track")
         wheres.append(_plain(_short_track(str(track), prefixes)) if track else _plain(f.get("project")))
-    where_w = max([display_width(w) for w in wheres] + [4]) + 2
+    def wait_of(f: dict) -> str:
+        if f.get("kind") == "question" and _num(f.get("since")):
+            return wait_age((now - f["since"]) // 60)
+        if f.get("kind") == "blocked":
+            return wait_age(f.get("minutes", 0))
+        return ""
+
+    waits = [wait_of(f) for f in items]
+    tail_max = max([display_width(w) + 2 for w in waits] + [2])
+    # 긴 어디 하나가 줄 끝(기다린 시간 · 숫자 키)을 칸 밖으로 밀어내지 않게 어디 열에 상한을 둔다
+    where_w = min(max([display_width(w) for w in wheres] + [4]) + 2,
+                  max(6, width - 2 - _PANEL_KIND_W - tail_max - 8))
     what_col = 2 + _PANEL_KIND_W + where_w
     row_threads: List[Optional[str]] = []
-    for f, where in zip(items, wheres):
+    key_rows: List[int] = []  # 숫자 키 n의 첫 줄이 lines에서 몇째 줄인지
+    for f, where, wait in zip(items, wheres, waits):
         kind = f.get("kind")
         word = _PANEL_KIND.get(kind, (4, "?"))[1]
         if kind == "question":
@@ -773,15 +789,10 @@ def render_panel(model: dict, width: int, rows: int, now: float) -> Tuple[List[s
         second = True
         if not what:
             what, second = detail, False
-        if kind == "question" and _num(f.get("since")):
-            wait = wait_age((now - f["since"]) // 60)
-        elif kind == "blocked":
-            wait = wait_age(f.get("minutes", 0))
-        else:
-            wait = ""
         key = ""
         if thread and len(row_threads) < 9:
             row_threads.append(thread)
+            key_rows.append(len(lines))
             key = str(len(row_threads))
         tail_w = display_width(wait) + 1 + max(1, len(key))
         lead = "  " + _pad(word, _PANEL_KIND_W) + _pad(where, where_w)
@@ -841,11 +852,12 @@ def render_panel(model: dict, width: int, rows: int, now: float) -> Tuple[List[s
         lines += [_fit("  " + v, width) for v in vault]
 
     # 5. 높이: 숫자 키가 있으면 맨 아래 줄은 안내
+    # 화면에 남은 줄의 숫자 키만 돌려준다(잘린 줄의 숫자는 보이지 않으니 열리지도 않아야 한다)
     rows = max(0, rows)
-    if not row_threads:
-        return lines[:rows], row_threads
-    if rows == 0:
-        return [], row_threads
+    kept = [t for t, i in zip(row_threads, key_rows) if i < rows - 1]
+    if not kept:
+        return lines[:rows], [t for t, i in zip(row_threads, key_rows) if i < rows]
+    row_threads = kept
     body = lines[:rows - 1]
     body += [""] * (rows - 1 - len(body))
     return body + [_sgr(2, _fit(_PANEL_KEYS_HINT, width))], row_threads
