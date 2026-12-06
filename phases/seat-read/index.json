@@ -28,9 +28,9 @@
     {
       "step": 4,
       "name": "up-right-split",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 b26949f"
+      "summary": "테스트 b26949f · 구현 797f155 · seat up을 지휘 | 오른쪽 위 상태판 25 · 아래 보는 칸 75로"
     },
     {
       "step": 5,
