@@ -336,5 +336,34 @@ class Given_그_밖(unittest.TestCase):
         self.assertNotIn("\x1b]8", blocked, "스레드 없는 줄은 링크 없음")
 
 
+class Given_좁은_칸(unittest.TestCase):
+    """seat-read 리뷰 1회차: 긴 어디 이름 · 낮은 칸에서도 줄 끝 숫자 키 약속을 지킨다."""
+
+    def finn_q(self, n, track="seat-read"):
+        return {"kind": "question", "project": "claude-dotfiles", "thread": f"msg_K{n:06d}", "track": track,
+                "prompt": f"질문 {n}", "since": AT - 600, "stopped": False}
+
+    def test_긴_어디_이름이_있어도_너비_40에서_줄_끝은_기다린_시간과_숫자_키다(self):
+        m = model(finn=[self.finn_q(1), self.finn_q(2, "claude-dotfiles-harness-doctor")], threads=[], repo_prefixes=[])
+        lines, keys = seat.render_panel(m, 40, 30, AT)
+        self.assertEqual(len(keys), 2)
+        texts = [plain(l) for l in lines]
+        for t in texts:
+            self.assertLessEqual(seat.display_width(t), 40, t)
+        rows = [t for t in texts if t.startswith("  질문")]
+        self.assertEqual(len(rows), 2, texts)
+        for n, t in enumerate(rows, 1):
+            self.assertRegex(t, rf"10분 {n}$")
+
+    def test_칸이_낮아_잘린_줄의_숫자_키는_돌려주지_않는다(self):
+        m = model(finn=[self.finn_q(n) for n in range(1, 10)], threads=[], repo_prefixes=[])
+        lines, keys = seat.render_panel(m, 81, 10, AT)
+        shown = [t for t in (plain(l) for l in lines) if re.search(r" \d$", t) and t.startswith("  질문")]
+        self.assertGreater(len(shown), 0)
+        self.assertLess(len(shown), 9)
+        self.assertEqual(len(keys), len(shown), "화면에 숫자가 없는 줄의 스레드는 숫자 키로 열리지 않는다")
+        self.assertEqual(shown[-1][-1], str(len(keys)))
+
+
 if __name__ == "__main__":
     unittest.main()

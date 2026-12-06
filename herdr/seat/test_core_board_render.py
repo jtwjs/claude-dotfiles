@@ -270,10 +270,33 @@ class 상태판_화면_글(unittest.TestCase):
         for i, word in enumerate(("가", "나", "다"), 1):
             self.assertIn(f"\x1b[{i};1H\x1b[2K{word}", out)
         self.assertNotIn("라", out, "칸 높이를 넘는 줄은 쓰지 않는다")
-        self.assertTrue(out.endswith("\x1b[4;1H\x1b[J"), repr(out[-20:]))
+        self.assertNotIn("\x1b[J", out, "seat-read 리뷰: 칸을 다 채우면 아래 지우기를 붙이지 않는다(마지막 줄이 지워진다)")
+        self.assertTrue(out.endswith("다\x1b[0m"), repr(out[-20:]))
+        full = seat.board_frame("가\n나\n다\n", 3)
+        self.assertNotIn("\x1b[J", full, "줄 수 = 칸 높이여도 마지막 줄을 지우지 않는다")
         short = seat.board_frame("가\n", 5)
         self.assertTrue(short.endswith("\x1b[2;1H\x1b[J"), "남은 아래를 지운다: " + repr(short))
         self.assertEqual(seat.board_frame("", 5), "\x1b[1;1H\x1b[J")
+
+
+class 좁은_칸(unittest.TestCase):
+    """seat-read 리뷰 1회차 W2: 긴 트랙 이름 하나가 상태 · 머문 시간 열을 밀어내지 않는다."""
+
+    def test_긴_트랙_이름이_있어도_너비_40에서_상태와_머문_시간이_보인다(self):
+        m = model(tracks=[
+            {"name": "seat-read-impl", "track": "seat-read", "role": "impl", "state": "blocked", "phase": "설계 중", "minutes": 3},
+            {"name": "x-verify", "track": "claude-dotfiles-harness-doctor", "role": "verify", "state": "working",
+             "phase": "설계 중", "minutes": 12},
+        ], repo_prefixes=[])
+        lines = [re.sub(r"\x1b\[[0-9;]*m", "", l) for l in seat.render_board(m, 40).split("\n")]
+        rows = [l for l in lines if l.startswith(("seat-read", "claude-do"))]
+        self.assertEqual(len(rows), 2, lines)
+        for l in rows:
+            self.assertLessEqual(width_of(l), 40, l)
+        self.assertIn("🔴 승인 창", rows[0])
+        self.assertTrue(rows[0].rstrip().endswith("3분"), rows[0])
+        self.assertIn("쓰는 중", rows[1])
+        self.assertTrue(rows[1].rstrip().endswith("12분"), rows[1])
 
 
 if __name__ == "__main__":
