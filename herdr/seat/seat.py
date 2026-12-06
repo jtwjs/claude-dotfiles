@@ -688,12 +688,6 @@ def _plain(s) -> str:
     return _STRAY_ESC_RE.sub("", safe_term(str(s if s is not None else "")))
 
 
-def _panel_head(left: str, right: str, width: int) -> str:
-    if right and display_width(left) + 2 + display_width(right) <= width:
-        return left + " " * (width - display_width(left) - display_width(right)) + right
-    return left
-
-
 def wait_age(minutes) -> str:
     """기다린 분 → 「n분」(60 미만) · 「n시간」(하루 미만) · 「n일」. 모두 버림. 음수 · 숫자 아님은 「0분」."""
     if isinstance(minutes, bool) or not isinstance(minutes, (int, float)) or minutes < 0:
@@ -2695,7 +2689,7 @@ class Viewer:
     # ── 그리기 ──
     def frame(self, width: int, rows: int, now: float) -> List[str]:
         if self.board is None:
-            lines, self.row_threads = ["Finn 차례", "상태판 기록 없음"], []
+            lines, self.row_threads = ["내 차례", "상태판 기록 없음"], []
         else:
             lines, self.row_threads = render_panel(self.board, width, rows, now)
         if self.message:
