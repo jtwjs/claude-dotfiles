@@ -29,7 +29,8 @@
       "step": 4,
       "name": "up-right-split",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 b26949f"
     },
     {
       "step": 5,
