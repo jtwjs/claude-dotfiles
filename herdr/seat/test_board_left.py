@@ -1,4 +1,4 @@
-"""seat-panel Step 6 — 왼쪽 상태판: Finn 차례를 빼고 트랙 줄 아래 「⏸ <사유>」 (AC-4 · AC-5).
+"""seat-panel Step 6 — 왼쪽 상태판: Finn 차례를 빼고 트랙 줄 아래 「⏸ <사유>」 (AC-4 · AC-5). seat-read: 트랙 줄을 표 열로 찾는다.
 
 Finn 차례는 오른쪽 칸으로 갔다(ADR-003). 모형은 test_core_board_render의 것을 쓴다. 값은 모두 가짜. 파이썬 3.9에서도 돈다.
 """
@@ -7,7 +7,7 @@ from __future__ import annotations
 import unittest
 
 import seat
-from test_core_board_render import LAST_OK, MODEL, lines_of, model, width_of
+from test_core_board_render import LAST_OK, MODEL, lines_of, model, track_row, width_of
 
 DEMO_V = dict(MODEL["tracks"][0])
 DEMO_I = dict(MODEL["tracks"][0], role="impl", state="idle")
@@ -23,7 +23,7 @@ class Given_빈_값과_경계(unittest.TestCase):
                          "claude-dotfiles-demo-impl  4분"):
                 self.assertNotIn(word, text)
         lines = lines_of(model())
-        self.assertTrue(any("demo 검증" in l for l in lines), lines)
+        self.assertTrue(track_row(lines, "demo"), lines)
         self.assertTrue(any(l.startswith("정리") for l in lines), lines)
 
 
@@ -42,9 +42,9 @@ class Given_상태가_바뀐_뒤(unittest.TestCase):
         tracks = [dict(DEMO_V, blocked=["lrn 머지 대기"]), dict(DEMO_I, blocked=["lrn 머지 대기", "사용자 답 대기"]),
                   dict(OTHER)]
         lines = lines_of(model(tracks=tracks), 80)
-        v = next(i for i, l in enumerate(lines) if "demo 검증" in l)
-        im = next(i for i, l in enumerate(lines) if "demo 구현" in l)
-        o = next(i for i, l in enumerate(lines) if "lrn 검증" in l)
+        v = lines.index(track_row(lines, "demo"))
+        im = lines.index(track_row(lines, "demo", "구현"))
+        o = lines.index(track_row(lines, "lrn"))
         self.assertEqual(lines[im + 1], "   ⏸ lrn 머지 대기")
         self.assertEqual(lines[im + 2], "   ⏸ 사용자 답 대기")
         self.assertEqual(sum(1 for l in lines if "⏸" in l), 2, "같은 사유는 한 번")

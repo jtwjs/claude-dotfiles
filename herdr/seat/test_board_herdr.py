@@ -72,9 +72,9 @@ class BoardTest(unittest.TestCase):
         return next((l for l in self.board_text().splitlines() if word in l), None)
 
     def track_line(self, word):
-        """상태판 「트랙」 묶음에서 word가 든 줄(없으면 None). Finn 차례의 승인 줄과 가른다."""
+        """상태판 트랙 표(열 머리 「트랙 칸 상태 …」 아래)에서 word가 든 줄(없으면 None)."""
         lines = self.board_text().splitlines()
-        heads = [i for i, l in enumerate(lines) if l.strip() == "트랙"]
+        heads = [i for i, l in enumerate(lines) if l.split()[:3] == ["트랙", "칸", "상태"]]
         if not heads:
             return None
         return next((l for l in lines[heads[0] + 1:] if word in l), None)
@@ -106,7 +106,8 @@ class Given_트랙이_없을_때(BoardTest):
         text = self.s.wait_for(lambda: (lambda t: t if "지휘 쉼" in t else "")(self.board_text()), timeout=10)
         self.assertTrue(text, self.board_text())
         head = text.splitlines()[0]
-        self.assertRegex(head, r"^\d\d:\d\d · 지휘 쉼 · 깨움 0\(헛 0\)", text)
+        self.assertRegex(head, r"^지휘 쉼 · 깨움 0 · 헛깨움 0 · 출력 .* \d\d:\d\d 기준$", text)
+        self.assertIn("열린 트랙 없음", text)
         self.assertIn("정리 지휘 설정 없음", text)
 
 
@@ -149,7 +150,7 @@ class Given_트랙_상태가_바뀔_때(BoardTest):
         self.assertIsNotNone(self.s.wait_for(lambda: self.track_line("alpha"), timeout=10), self.board_text())
         self.s.report(pane, "blocked")
         t0 = time.time()
-        line = self.s.wait_for(lambda: (lambda l: l if l and l.lstrip().startswith("!") else None)(
+        line = self.s.wait_for(lambda: (lambda l: l if l and "🔴 승인 창" in l else None)(
             self.track_line("alpha")), timeout=5, interval=0.1)
         self.assertIsNotNone(line, self.board_text())
         self.assertLessEqual(time.time() - t0, 3.0)
@@ -167,7 +168,7 @@ class Given_트랙_상태가_바뀔_때(BoardTest):
         model = json.loads((self.s.state / "board.json").read_text(encoding="utf-8"))
         blocked = [f for f in model["finn"] if f.get("kind") == "blocked"]
         self.assertEqual([f["name"] for f in blocked], ["alpha-verify"], model["finn"])
-        self.assertIn("!", self.track_line("alpha") or "", self.board_text())
+        self.assertIn("🔴 승인 창", self.track_line("alpha") or "", self.board_text())
 
     def test_idle_시간_초과면_지휘_칸에_한_줄이_들어간다(self):
         self.up("--timeout-min", "0.05", *FAST)

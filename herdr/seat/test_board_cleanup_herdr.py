@@ -125,14 +125,14 @@ class Given_오늘_깨움(QuestionBoardTest):
                          {"at": local_iso(now - 10), "kind": "delivered", "wake": "cleanup", "repo": "demo",
                           "path": "/tmp/x", "reason": ""})
         self.up(*LONG, *FAST)
-        self.assertTrue(self.s.wait_for(lambda: "깨움 0(헛 0)" in self.head(), timeout=10), self.board_text())
+        self.assertTrue(self.s.wait_for(lambda: "깨움 0 · 헛깨움 0" in self.head(), timeout=10), self.board_text())
         time.sleep(1.5)  # 바퀴 세 번
-        self.assertIn("깨움 0(헛 0)", self.head(), self.board_text())
+        self.assertIn("깨움 0 · 헛깨움 0", self.head(), self.board_text())
         self.assertNotIn("판정 못 함", self.head(), self.board_text())
 
     def test_머리_줄에_깨움_3_헛_1과_판정_못_함_1이_있다(self):
         self.up(*LONG, *FAST)
-        self.assertTrue(self.s.wait_for(lambda: "깨움 0(헛 0)" in self.head(), timeout=10), self.board_text())
+        self.assertTrue(self.s.wait_for(lambda: "깨움 0 · 헛깨움 0" in self.head(), timeout=10), self.board_text())
         now = time.time()
         w1, w2, w3 = now - 30, now - 20, now - 10
         self.conductor_transcript().write_text("\n".join([
@@ -141,7 +141,7 @@ class Given_오늘_깨움(QuestionBoardTest):
             tool_line(w3 + 1, "Bash", "git status"),  # 응답 끝이 아직 없음 → 판정 못 함
         ]) + "\n", encoding="utf-8")
         self.write_wakes(delivered(w1), delivered(w2), delivered(w3))
-        got = self.s.wait_for(lambda: (lambda h: h if "깨움 3(헛 1)" in h and "판정 못 함 1" in h else "")(self.head()),
+        got = self.s.wait_for(lambda: (lambda h: h if "깨움 3 · 헛깨움 1" in h and "판정 못 함 1" in h else "")(self.head()),
                               timeout=10)
         self.assertTrue(got, self.board_text())
 
@@ -151,7 +151,7 @@ class Given_오늘_깨움(QuestionBoardTest):
                          {"at": local_iso(now - 15), "kind": "delivered", "wake": "cleanup", "repo": "demo",
                           "path": "/tmp/x", "reason": ""})
         self.up(*LONG, *FAST)
-        got = self.s.wait_for(lambda: (lambda h: h if "깨움 2(헛 0)" in h and "판정 못 함 2" in h else "")(self.head()),
+        got = self.s.wait_for(lambda: (lambda h: h if "깨움 2 · 헛깨움 0" in h and "판정 못 함 2" in h else "")(self.head()),
                               timeout=10)
         self.assertTrue(got, self.board_text())
 

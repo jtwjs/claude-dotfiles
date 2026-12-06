@@ -1,4 +1,4 @@
-"""Step 2 — 새 상태판 그리기와 단계 읽기(입출력 없음).
+"""Step 2 — 새 상태판 그리기와 단계 읽기(입출력 없음). seat-read step 1: 상태판 그리기를 열 맞춘 표로 다시 쓴다.
 
 AC-3 · AC-4 · AC-5 · AC-6의 그리기 부분. 모형은 설계서 「10. 상세 설계」 `board.json` 꼴. 값은 모두 가짜.
 파이썬 3.9에서도 돈다.
@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import unicodedata
 import unittest
 from datetime import datetime
@@ -55,7 +56,8 @@ def hhmm(epoch: float) -> str:
 
 
 def lines_of(m, width=80):
-    return seat.render_board(m, width).rstrip("\n").split("\n")
+    """색 신호를 지운 맨글 줄(seat-read: 상태판에 굵게 · 흐리게 · 빨강이 들어간다)."""
+    return [re.sub(r"\x1b\[[0-9;]*m", "", l) for l in seat.render_board(m, width).rstrip("\n").split("\n")]
 
 
 def index_json(statuses, names=None):
@@ -122,63 +124,156 @@ class 사이드바_단계(unittest.TestCase):
         self.assertLessEqual(seat.display_width(got), 26, got)
 
 
-class 상태판_그리기(unittest.TestCase):
-    """render_board."""
+SGR = re.compile(r"\x1b\[[0-9;]*m")
 
-    def test_머리_줄에_시각_지휘_상태_깨움_헛_출력이_있다(self):
+
+def raw_lines_of(m, width=80):
+    """색 신호가 든 그대로의 줄."""
+    return seat.render_board(m, width).rstrip("\n").split("\n")
+
+
+def cols(line: str, *words) -> list:
+    """맨글 줄에서 각 낱말이 시작하는 칸 위치(한글 2칸)."""
+    out = []
+    for w in words:
+        i = line.index(w)
+        out.append(width_of(line[:i]))
+    return out
+
+
+def track_row(lines, name, role="검증"):
+    """트랙 표에서 이름 · 칸이 맞는 줄."""
+    return next(l for l in lines if l.split()[:2] == [name, role])
+
+
+class 상태판_그리기(unittest.TestCase):
+    """render_board — seat-read AC-1 ~ AC-8."""
+
+    def test_머리_줄_왼쪽에_지휘_깨움_헛깨움_출력_오른쪽_끝에_기준_시각(self):
         head = lines_of(model())[0]
-        self.assertIn(hhmm(AT), head)
-        self.assertIn("지휘 쉼", head)
-        self.assertIn("깨움 6(헛 2)", head)
-        self.assertIn("출력 " + seat.fmt_tokens(182000), head)
+        self.assertTrue(head.startswith("지휘 쉼 · 깨움 6 · 헛깨움 2 · 출력 " + seat.fmt_tokens(182000)), head)
+        self.assertTrue(head.endswith(hhmm(AT) + " 기준"), head)
+        self.assertEqual(width_of(head), 80, "기준 시각은 칸 오른쪽 끝에 붙는다")
         self.assertNotIn("판정 못 함", head)
+        self.assertNotIn("(헛", head)
         head2 = " ".join(lines_of(model(wakes={"today": 3, "idle": 1, "unknown": 1}), 120)[:2])
         self.assertIn("판정 못 함 1", head2)
+        self.assertEqual(lines_of(model())[1], "", "머리 다음은 빈 줄")
 
     def test_지휘_상태말을_바꿔_보인다(self):
         for state, word in (("working", "지휘 일함"), ("blocked", "지휘 승인 창"), ("unknown", "지휘 ?"), ("done", "지휘 쉼")):
             self.assertIn(word, lines_of(model(conductor={"name": "c", "state": state}), 120)[0], state)
         self.assertIn("지휘 없음", lines_of(model(conductor=None), 120)[0])
 
-    def test_트랙_줄에_기호_이름_막대_3_5_step_분이_있다(self):
-        line = next(l for l in lines_of(model()) if "▓▓▓░░" in l)
-        for part in ("▶", "demo 검증", "3/5", "step-c", "3분"):
-            self.assertIn(part, line)
-        self.assertNotIn("claude-dotfiles-demo", line)
+    def test_기준_시각이_없으면_머리_오른쪽을_뺀다(self):
+        head = lines_of(model(at=None))[0]
+        self.assertNotIn("기준", head)
+        self.assertTrue(head.startswith("지휘 쉼 · 깨움 6"), head)
 
-    def test_상태마다_기호가_다르다(self):
-        for state, mark in (("idle", "·"), ("done", "✓"), ("blocked", "!"), ("unknown", "?")):
-            tracks = [dict(MODEL["tracks"][0], state=state)]
-            line = next(l for l in lines_of(model(tracks=tracks)) if "demo 검증" in l)
-            self.assertTrue(line.lstrip().startswith(mark), (state, line))
+    def test_트랙_표_열이_이름_길이와_상관없이_맞는다(self):
+        tracks = [dict(MODEL["tracks"][0]),
+                  {"track": "claude-dotfiles-longername", "role": "impl", "state": "idle", "phase": "설계 중",
+                   "waiting": False, "minutes": 12},
+                  {"track": "claude-harness-r", "role": "verify", "state": "working", "phase": "░░░░░ 0/4 x",
+                   "waiting": False, "minutes": 0}]
+        lines = lines_of(model(tracks=tracks))
+        header = next(l for l in lines if l.startswith("트랙"))
+        self.assertEqual(header.split(), ["트랙", "칸", "상태", "단계", "머문", "시간"])
+        rows = [track_row(lines, "demo"), track_row(lines, "longername", "구현"), track_row(lines, "r")]
+        want = cols(header, "칸", "상태", "단계", "머문")
+        self.assertEqual(cols(rows[0], "검증", "쓰는 중", "▓▓▓░░", "3분"), want, rows[0])
+        self.assertEqual(cols(rows[1], "구현", "쉼", "설계 중", "12분"), want, rows[1])
+        self.assertEqual(cols(rows[2], "검증", "쓰는 중", "░░░░░", "0분"), want, rows[2])
+        self.assertIn("3/5 step-c", rows[0])
+        self.assertNotIn("claude-dotfiles-demo", rows[0])
 
-    def test_답_대기_트랙은_단계_자리에_답_대기가_있다(self):
+    def test_상태마다_상태말이_다르고_기호가_없다(self):
+        for state, word in (("working", "쓰는 중"), ("idle", "쉼"), ("done", "쉼"), ("blocked", "🔴 승인 창"),
+                            ("unknown", "?")):
+            with self.subTest(state=state):
+                tracks = [dict(MODEL["tracks"][0], state=state)]
+                lines = lines_of(model(tracks=tracks))
+                row = track_row(lines, "demo")
+                self.assertIn(" " + word + " ", row + " ", row)
+                for mark in ("▶", "✓", "!", "·"):
+                    self.assertNotIn(mark, row, row)
+
+    def test_답_대기는_상태_열에_쓰고_단계는_그대로다(self):
         tracks = [dict(MODEL["tracks"][0], state="idle", waiting=True, minutes=12)]
-        line = next(l for l in lines_of(model(tracks=tracks)) if "demo 검증" in l)
-        self.assertIn("3/5", line)
-        self.assertIn("답 대기", line)
-        self.assertNotIn("step-c", line)
-        self.assertIn("12분", line)
+        row = track_row(lines_of(model(tracks=tracks)), "demo")
+        self.assertIn("답 대기", row)
+        self.assertIn("3/5 step-c", row)
+        self.assertNotIn("쉼", row)
+        self.assertTrue(row.rstrip().endswith(" 12분"), row)
+        blocked = [dict(MODEL["tracks"][0], state="blocked", waiting=True)]
+        row = track_row(lines_of(model(tracks=blocked)), "demo")
+        self.assertIn("🔴 승인 창", row, "승인 창이 답 대기보다 먼저다")
+        self.assertNotIn("답 대기", row)
 
-    def test_정리_줄에_지울_worktree와_검사_수만_있다(self):
+    def test_모르는_상태와_칸은_물음표와_대시다(self):
+        tracks = [{"track": "claude-dotfiles-demo", "role": None, "state": "weird", "waiting": False, "minutes": 1}]
+        lines = lines_of(model(tracks=tracks))
+        row = next(l for l in lines if l.startswith("demo"))
+        self.assertEqual(row.split()[:4], ["demo", "-", "?", "-"], row)
+
+    def test_열린_트랙이_없으면_열린_트랙_없음_한_줄이다(self):
+        lines = lines_of(model(tracks=[]))
+        self.assertIn("열린 트랙 없음", lines)
+        self.assertFalse(any(l.startswith("트랙") for l in lines), "트랙이 없으면 열 머리도 없다")
+        self.assertTrue(lines[-1].startswith("정리"), lines)
+
+    def test_정리_줄에_지울_worktree와_검사_도는_중_상한이_있다(self):
         line = next(l for l in lines_of(model()) if l.startswith("정리"))
-        self.assertIn("지울 worktree 1", line)
-        self.assertIn("검사 1/2", line)
-        self.assertNotIn("릴리스", line)
+        self.assertEqual(line, "정리 지울 worktree 1 · 검사 도는 중 1 (상한 2)")
+        none = next(l for l in lines_of(model(cleanup={"worktrees": [], "verify": [0, 2]})) if l.startswith("정리"))
+        self.assertEqual(none, "정리 지울 worktree 없음 · 검사 도는 중 0 (상한 2)")
 
     def test_지휘_설정이_없으면_정리_줄이_설정_없음이다(self):
         line = next(l for l in lines_of(model(cleanup=None)) if l.startswith("정리"))
-        self.assertIn("지휘 설정 없음", line)
+        self.assertEqual(line, "정리 지휘 설정 없음")
 
-    def test_너비_40칸이면_어느_줄도_40칸을_넘지_않는다(self):
-        long_title = "아주 긴 한글 제목이 칸을 넘어가도록 계속 이어진다 " * 3
-        finn = [dict(f, title=long_title) if "title" in f else f for f in MODEL["finn"]]
-        tracks = [dict(MODEL["tracks"][0], phase="▓▓▓░░ 3/5 아주-긴-step-이름-이어짐-더-이어짐")]
-        m = model(finn=finn, tracks=tracks, warnings=["질문 파일 2줄 못 읽음", "사이드바 보고 실패"])
-        lines = lines_of(m, 40)
-        for l in lines:
-            self.assertLessEqual(width_of(l), 40, l)
-        self.assertTrue(any(l.endswith("…") for l in lines))
+    def test_너비_40칸과_80칸에서_어느_줄도_넘지_않는다(self):
+        tracks = [dict(MODEL["tracks"][0], phase="▓▓▓░░ 3/5 아주-긴-step-이름-이어짐-더-이어짐-그리고-또-이어짐"),
+                  dict(MODEL["tracks"][0], role="impl", state="blocked", blocked=["아주 긴 기다림 사유 " * 6])]
+        m = model(tracks=tracks, warnings=["Inbox 2줄 못 읽음", "사이드바 보고 실패"])
+        for width in (40, 80):
+            with self.subTest(width=width):
+                lines = lines_of(m, width)
+                for l in lines:
+                    self.assertLessEqual(width_of(l), width, l)
+                self.assertTrue(any(l.endswith("…") for l in lines))
+                row = track_row(lines, "demo", "구현")
+                self.assertTrue(row.rstrip().endswith(" 3분"), "단계를 줄여도 머문 시간은 남는다: " + row)
+
+    def test_머리는_굵게_열_머리와_시각은_흐리게_승인_창은_빨강이다(self):
+        tracks = [dict(MODEL["tracks"][0], state="blocked")]
+        raw = raw_lines_of(model(tracks=tracks))
+        self.assertIn("\x1b[1m지휘", raw[0])
+        self.assertIn("\x1b[2m" + hhmm(AT) + " 기준", raw[0])
+        header = next(l for l in raw if SGR.sub("", l).startswith("트랙"))
+        self.assertTrue(header.startswith("\x1b[2m"), repr(header))
+        row = next(l for l in raw if "승인 창" in l and "demo" in l)
+        self.assertIn("\x1b[31m🔴 승인 창", row)
+        for l in raw:
+            for seq in re.findall(r"\x1b\[[0-9;]*m", l):
+                self.assertIn(seq, ("\x1b[0m", "\x1b[1m", "\x1b[2m", "\x1b[31m"), "색 신호는 넷만")
+
+
+class 상태판_화면_글(unittest.TestCase):
+    """board_frame — seat-read AC-9의 코어 부분."""
+
+    def test_상태판_화면_글은_화면_지우기_없이_줄마다_쓰고_칸_높이에서_자른다(self):
+        text = "가\n나\n다\n라\n"
+        out = seat.board_frame(text, 3)
+        self.assertNotIn("\x1b[2J", out)
+        self.assertNotIn("\x1b[3J", out)
+        for i, word in enumerate(("가", "나", "다"), 1):
+            self.assertIn(f"\x1b[{i};1H\x1b[2K{word}", out)
+        self.assertNotIn("라", out, "칸 높이를 넘는 줄은 쓰지 않는다")
+        self.assertTrue(out.endswith("\x1b[4;1H\x1b[J"), repr(out[-20:]))
+        short = seat.board_frame("가\n", 5)
+        self.assertTrue(short.endswith("\x1b[2;1H\x1b[J"), "남은 아래를 지운다: " + repr(short))
+        self.assertEqual(seat.board_frame("", 5), "\x1b[1;1H\x1b[J")
 
 
 if __name__ == "__main__":
