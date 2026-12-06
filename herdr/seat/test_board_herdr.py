@@ -106,7 +106,8 @@ class Given_트랙이_없을_때(BoardTest):
         text = self.s.wait_for(lambda: (lambda t: t if "지휘 쉼" in t else "")(self.board_text()), timeout=10)
         self.assertTrue(text, self.board_text())
         head = text.splitlines()[0]
-        self.assertRegex(head, r"^지휘 쉼 · 깨움 0 · 헛깨움 0 · 출력 .* \d\d:\d\d 기준$", text)
+        # 기준 시각은 칸 폭에 들어갈 때만 붙는다(시험 세션 상태판 칸은 좁을 수 있다)
+        self.assertRegex(head, r"^지휘 쉼 · 깨움 0 · 헛깨움 0 · 출력 \?( · Inbox 없음)?( +\d\d:\d\d 기준)?$", text)
         self.assertIn("열린 트랙 없음", text)
         self.assertIn("정리 지휘 설정 없음", text)
 
