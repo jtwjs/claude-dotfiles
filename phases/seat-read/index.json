@@ -1,0 +1,13 @@
+{
+  "project": "claude-dotfiles",
+  "phase": "seat-read",
+  "docs": "docs/seat-read-2026-12-06",
+  "after": [],
+  "steps": [
+    {"step": 1, "name": "board-render", "status": "pending", "tdd": true},
+    {"step": 2, "name": "board-alt-screen", "status": "pending", "tdd": true},
+    {"step": 3, "name": "panel-mine-first", "status": "pending", "tdd": true},
+    {"step": 4, "name": "up-right-split", "status": "pending", "tdd": true},
+    {"step": 5, "name": "real-env", "status": "pending", "tdd": false, "kind": "measure"}
+  ]
+}
