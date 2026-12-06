@@ -27,6 +27,8 @@ import json, os, sys
 with open(os.environ["FAKE_PLANNOTATOR_LOG"], "a", encoding="utf-8") as f:
     f.write(json.dumps(sys.argv[1:]) + "\\n")
 if "--background" in sys.argv:
+    import time
+    time.sleep(float(os.environ.get("FAKE_INBOX_SLEEP", "0")))
     sys.stdout.write(os.environ.get("FAKE_INBOX_OUT", "http://localhost:4321/\\n"))
     sys.exit(int(os.environ.get("FAKE_INBOX_EXIT", "0")))
 """
@@ -34,6 +36,7 @@ FAKE_OPEN = """#!{python}
 import json, os, sys
 with open(os.environ["FAKE_OPEN_LOG"], "a", encoding="utf-8") as f:
     f.write(json.dumps(sys.argv[1:]) + "\\n")
+sys.exit(int(os.environ.get("FAKE_OPEN_EXIT", "0")))
 """
 
 
@@ -141,25 +144,28 @@ class Given_실패_경로(PanelTest):
         v.send("1")
         self.assertIsNotNone(v.wait_text("못 엶 · plannotator 없음"), v.text())
 
-    def test_Inbox가_주소를_못_주면_못_엶과_이유가_남고_브라우저를_부르지_않는다(self):
-        cases = (("exit", {"FAKE_INBOX_EXIT": "1"}),
-                 ("다른 주소", {"FAKE_INBOX_OUT": "https://example.com/\n"}),
-                 ("빈 출력", {"FAKE_INBOX_OUT": ""}))
+    def test_열기에_실패하면_못_엶과_이유가_남는다(self):
+        cases = (("exit", {"FAKE_INBOX_EXIT": "1"}, "못 엶 · Inbox 주소 없음", False),
+                 ("다른 주소", {"FAKE_INBOX_OUT": "https://example.com/\n"}, "못 엶 · Inbox 주소 없음", False),
+                 ("빈 출력", {"FAKE_INBOX_OUT": ""}, "못 엶 · Inbox 주소 없음", False),
+                 ("Inbox 응답 없음", {"FAKE_INBOX_SLEEP": "7"}, "못 엶 · Inbox 응답 없음", False),
+                 ("브라우저 실패", {"FAKE_OPEN_EXIT": "1"}, "못 엶 · 브라우저 실행 실패", True))
         self.board()
-        for name, extra in cases:
+        for name, extra, word, opened in cases:
             with self.subTest(name=name):
-                self.env.update(extra)
-                v = self.view()
-                self.assertIsNotNone(v.wait_text("결과 채점"), v.text())
-                v.send("1")
-                self.assertIsNotNone(v.wait_text("못 엶 · Inbox 주소 없음"), v.text())
-                v.pump(4.0)  # 성공 문구가 지워지는 시간보다 길게 기다린다
-                self.assertIn("못 엶 · Inbox 주소 없음", v.text(), "실패 문구는 남는다")
-                self.assertEqual(self.opens(), [])
-                v.send("q")
-                v.wait_exit()
-                for k in extra:
-                    self.env.pop(k)
+                if self.open_log.exists():
+                    self.open_log.unlink()
+                v = ViewPty(self, dict(self.env, **extra))
+                try:
+                    self.assertIsNotNone(v.wait_text("결과 채점"), v.text())
+                    v.send("1")
+                    self.assertIsNotNone(v.wait_text(word, timeout=12), v.text())
+                    v.pump(4.0)  # 성공 문구가 지워지는 시간보다 길게 기다린다
+                    self.assertIn(word, v.text(), "실패 문구는 남는다")
+                    self.assertEqual(bool(self.opens()), opened, "주소를 못 받으면 브라우저를 부르지 않는다")
+                finally:
+                    v.send("q")
+                    v.wait_exit()
 
     def test_open이_없으면_못_엶과_이유다(self):
         (self.bin / "open").unlink()
@@ -194,13 +200,15 @@ class Given_상태가_바뀐_뒤(PanelTest):
         self.assertIsNotNone(v.wait_text("결과 채점"), v.text())
         v.send("1")
         self.assertIsNotNone(v.wait_text("스레드 엶"), v.text())
+        v.pump(1.0)
+        self.assertIn("스레드 엶", v.text(), "곧바로 지우지 않는다")
         self.assertEqual(self.calls(), [["inbox", "--background"]], "탭을 여는 --open은 부르지 않는다")
         self.assertEqual(self.opens(), [["http://localhost:4321/#thread=msg_L1llll"]])
         self.assertIsNotNone(v.wait_for(lambda t: "스레드 엶" not in t, timeout=6), "연 뒤 몇 초 지나면 문구를 지운다")
         v.send("6")  # seat-read: 숫자 키는 급한 순 내 차례 줄 차례(6 = panel 머지 줄)
         self.assertIsNotNone(v.wait_for(lambda t: len(self.opens()) == 2, timeout=5), self.opens())
         self.assertEqual(self.opens()[1], ["http://localhost:4321/#thread=msg_P1pppp"])
-        self.assertIsNone(v.proc.poll(), "여는 동안에도 칸은 계속 돈다")
+        self.assertIsNone(v.proc.poll(), "열고 나면 칸은 계속 돈다(여는 동안은 최대 몇 초 멈춘다)")
 
     def test_Tab_Enter_화살표는_화면을_바꾸지_않는다(self):
         self.board()
