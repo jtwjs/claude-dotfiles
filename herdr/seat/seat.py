@@ -554,7 +554,28 @@ def sidebar_step(phase: str, minutes: int) -> str:
 
 
 _CONDUCTOR_WORD = {"idle": "쉼", "done": "쉼", "working": "일함", "blocked": "승인 창", "unknown": "?"}
-_TRACK_MARK = {"working": "▶", "idle": "·", "done": "✓", "blocked": "!", "unknown": "?"}
+_BLOCKED_WORD = "🔴 승인 창"
+# 상태판 트랙 표 열 너비: 칸 · 상태 · 머문 시간(열 머리 「머문 시간」)
+_BOARD_ROLE_W, _BOARD_STATE_W, _BOARD_STAY_W = 6, 11, 9
+
+
+def _sgr(code: int, s: str) -> str:
+    """글 조각에 색 신호를 입힌다(굵게 1 · 흐리게 2 · 빨강 31). 칸 폭에 맞춘 맨글에만 쓴다."""
+    return f"\x1b[{code}m{s}\x1b[0m" if s else s
+
+
+def _track_word(t: dict) -> str:
+    """트랙 줄 상태말. 승인 창이 답 대기보다 먼저다."""
+    state = t.get("state")
+    if state == "blocked":
+        return _BLOCKED_WORD
+    if t.get("waiting"):
+        return "답 대기"
+    if state == "working":
+        return "쓰는 중"
+    if state in ("idle", "done"):
+        return "쉼"
+    return "?"
 
 
 def _short_track(track: str, prefixes) -> str:
@@ -584,15 +605,21 @@ def render_board(model: dict, width: int) -> str:
     cond = model.get("conductor")
     word = _CONDUCTOR_WORD.get((cond or {}).get("state"), "?") if cond else "없음"
     wakes = model.get("wakes") or {}
-    head = [_hhmm(model.get("at")), f"지휘 {word}",
-            f"깨움 {wakes.get('today', 0)}(헛 {wakes.get('idle', 0)})",
+    head = [f"지휘 {word}", f"깨움 {wakes.get('today', 0)}", f"헛깨움 {wakes.get('idle', 0)}",
             f"출력 {fmt_tokens(model.get('output_today'))}"]
     if wakes.get("unknown"):
         head.append(f"판정 못 함 {wakes['unknown']}")
-    head += [str(w) for w in model.get("warnings") or []]
-    lines = _fold(head, width)
+    head += [_plain(w) for w in model.get("warnings") or []]
+    folded = _fold(head, width)
+    first = folded[0]
+    styled_first = _sgr(1, "지휘") + first[2:] if first.startswith("지휘") else first
+    if model.get("at") is not None:
+        at = _hhmm(model.get("at")) + " 기준"
+        gap = width - display_width(first) - display_width(at)
+        if gap >= 1:
+            styled_first += " " * gap + _sgr(2, at)
+    out = [styled_first] + folded[1:] + [""]  # 색이 든 줄(맨글은 모두 width 안)
 
-    lines.append("트랙")
     tracks = [t for t in model.get("tracks") or [] if isinstance(t, dict)]
     last_of = {str(t.get("track") or ""): i for i, t in enumerate(tracks)}  # 트랙 묶음의 마지막 줄 자리
     waits: Dict[str, List[str]] = {}  # 트랙 → 기다림 사유(처음 나온 순, 한 번씩)
@@ -603,29 +630,52 @@ def render_board(model: dict, width: int) -> str:
             r = _plain(r)  # 바깥 글: 제어 신호 · 줄바꿈을 지워 한 줄로
             if r not in got:
                 got.append(r)
-    for i, t in enumerate(tracks):
-        track = str(t.get("track") or "")
-        name = _plain(_short_track(track, prefixes))
-        role = _ROLE_LABEL.get(t.get("role"))
-        if role:
-            name += " " + role
-        phase = _plain(t.get("phase") or "-")
-        if t.get("waiting"):
-            parts = phase.split(" ", 2)
-            phase = " ".join(parts[:2] + ["답 대기"]) if len(parts) >= 2 and "/" in parts[1] else "답 대기"
-        mark = _TRACK_MARK.get(t.get("state"), "?")
-        lines.append(f" {mark} {name} {phase} {t.get('minutes', 0)}분")
-        if last_of[track] == i:
-            lines += [f"   ⏸ {r}" for r in waits[track]]
+    names = [_plain(_short_track(str(t.get("track") or ""), prefixes)) for t in tracks]
+    phases = [_plain(t.get("phase") or "-") for t in tracks]
+    if tracks:
+        name_w = max([display_width(n) for n in names] + [4]) + 2
+        fixed = name_w + _BOARD_ROLE_W + _BOARD_STATE_W
+        phase_w = max(3, min(max(display_width(p) for p in phases) + 2, width - fixed - _BOARD_STAY_W))
+
+        def row(cells) -> str:
+            """이름 · 칸 · 상태 · 단계 칸을 채운 앞부분(단계는 한 칸 이상 띄운다)."""
+            return (_pad(cells[0], name_w) + _pad(cells[1], _BOARD_ROLE_W) + _pad(cells[2], _BOARD_STATE_W)
+                    + _pad(_fit(cells[3], phase_w - 1), phase_w))
+
+        out.append(_sgr(2, _fit(row(["트랙", "칸", "상태", "단계"]) + "머문 시간", width)))
+        for i, t in enumerate(tracks):
+            track = str(t.get("track") or "")
+            role = _ROLE_LABEL.get(t.get("role"), "-")
+            state_word = _track_word(t)
+            plain = _fit(row([names[i], role, state_word, phases[i]]) + f"{t.get('minutes', 0)}분", width)
+            lead = _pad(names[i], name_w) + _pad(role, _BOARD_ROLE_W)
+            if state_word == _BLOCKED_WORD and plain.startswith(lead + state_word):
+                plain = lead + _sgr(31, state_word) + plain[len(lead) + len(state_word):]
+            out.append(plain)
+            if last_of[track] == i:
+                out += [_fit(f"   ⏸ {r}", width) for r in waits[track]]
+    else:
+        out.append("열린 트랙 없음")
 
     cleanup = model.get("cleanup")
     if cleanup is None:
-        lines.append("정리 지휘 설정 없음")
+        out.append("정리 지휘 설정 없음")
     else:
         a, b = (list(cleanup.get("verify") or [0, 0]) + [0, 0])[:2]
-        lines.append(f"정리 지울 worktree {len(cleanup.get('worktrees') or [])} · 검사 {a}/{b}")
+        n = len(cleanup.get("worktrees") or [])
+        out.append(_fit(f"정리 지울 worktree {n or '없음'} · 검사 도는 중 {a} (상한 {b})", width))
 
-    return "\n".join(_fit(l, width) for l in lines) + "\n"
+    return "\n".join(out) + "\n"
+
+
+def board_frame(text: str, rows: int) -> str:
+    """상태판 글 → 화면에 쓸 글. 화면 지우기 없이 줄마다 덮어쓰고, 칸 높이를 넘는 줄은 빼고, 남은 아래를 지운다."""
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    lines = lines[:max(rows, 0)]
+    body = "".join(f"\x1b[{i};1H\x1b[2K{l}\x1b[0m" for i, l in enumerate(lines, 1))
+    return body + f"\x1b[{len(lines) + 1};1H\x1b[J"
 
 
 # ---- 오른쪽 칸: 내 일과 지난 일 (입출력 없음) ----
