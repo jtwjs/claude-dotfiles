@@ -58,8 +58,8 @@ class Given_빈_세션에서_up(SessionTest):
         self.assertIsNotNone(conductor)
         self.assertIn(conductor["pane_id"], [p["pane_id"] for p in command_panes])
 
-    def test_seat_up은_왼쪽_지휘_위_상태판_아래_오른쪽_보는_칸으로_반반이다(self):
-        """seat-panel AC-34: 왼쪽 열(지휘 위 0.75 · 상태판 아래 0.25) | 오른쪽 보는 칸, 가로 0.5."""
+    def test_seat_up은_지휘_왼쪽_오른쪽_위_상태판_아래_보는_칸이다(self):
+        """seat-read AC-25: 지휘(왼쪽 높이 전체 · 폭 0.5) | 오른쪽 위 상태판 0.25 · 아래 보는 칸 0.75."""
         r = self.up()
         conductor = self.s.agent("conductor-seat")["pane_id"]
         layout = self.s.herdr("pane", "layout", "--pane", conductor)["result"]["layout"]
@@ -67,17 +67,17 @@ class Given_빈_세션에서_up(SessionTest):
         rects = {p["pane_id"]: p["rect"] for p in layout["panes"]}
         self.assertEqual(len(rects), 3, layout)
         left = rects.pop(conductor)
-        right = [(k, v) for k, v in rects.items() if v["x"] > left["x"]]
-        below = [(k, v) for k, v in rects.items() if v["x"] == left["x"]]
-        self.assertEqual((len(right), len(below)), (1, 1), layout)
-        (view_id, view), (board_id, board) = right[0], below[0]
-        self.assertEqual((left["x"], left["y"]), (area["x"], area["y"]), layout)
+        self.assertEqual((left["x"], left["y"], left["height"]), (area["x"], area["y"], area["height"]), layout)
         self.assertLessEqual(abs(left["width"] - area["width"] * 0.5), 1, layout)
-        self.assertEqual(board["width"], left["width"], layout)
-        self.assertGreater(board["y"], left["y"])
-        column = left["height"] + board["height"]
-        self.assertLessEqual(abs(left["height"] - column * 0.75), 1, layout)
-        self.assertEqual((view["y"], view["height"]), (area["y"], area["height"]), layout)
+        right = sorted(((k, v) for k, v in rects.items() if v["x"] > left["x"]), key=lambda kv: kv[1]["y"])
+        self.assertEqual(len(right), 2, layout)
+        (board_id, board), (view_id, view) = right
+        self.assertEqual(board["x"], view["x"], layout)
+        self.assertEqual(board["width"], view["width"], layout)
+        self.assertEqual(board["y"], area["y"], layout)
+        self.assertGreater(view["y"], board["y"], layout)
+        column = board["height"] + view["height"]
+        self.assertLessEqual(abs(board["height"] - column * 0.25), 1, layout)
         self.assertEqual(r.stdout.strip().splitlines()[-1],
                          f"seat 준비: 지휘 {conductor} · 상태판 {board_id} · 보는 칸 {view_id}")
 
