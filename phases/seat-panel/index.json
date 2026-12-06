@@ -1,0 +1,127 @@
+{
+  "project": "claude-dotfiles",
+  "phase": "seat-panel",
+  "docs": "docs/seat-panel-2026-12-06",
+  "after": [],
+  "steps": [
+    {
+      "step": 1,
+      "name": "drop-viewer-docs",
+      "status": "completed",
+      "tdd": true,
+      "summary": "테스트 87dddd1 · 구현 cca2744 · 보는 칸 설계서 탭 · 그림 · glow와 README 설치 줄 넷을 걷음"
+    },
+    {
+      "step": 2,
+      "name": "drop-question-file",
+      "status": "completed",
+      "tdd": true,
+      "summary": "테스트 c02afc7 · 구현 b72bed4 · 질문 파일 읽기와 질문 명령 넷을 지움(파일은 남김)"
+    },
+    {
+      "step": 3,
+      "name": "phase-mine-only",
+      "status": "completed",
+      "tdd": true,
+      "summary": "테스트 ade918b · 구현 c337680 · 트랙 줄 단계는 그 브랜치 phase만(없으면 설계 중, git 실패면 단계 ?) · blocked 사유 읽기"
+    },
+    {
+      "step": 4,
+      "name": "inbox-read",
+      "status": "completed",
+      "tdd": true,
+      "summary": "테스트 256cdaf · 구현 9c43afc · 테스트 준비 고침 d79973a(검증 쪽 빈칸: 새 SEAT_INBOX_DIR를 격리 준비에 안 넣음) · Inbox 자료 읽기"
+    },
+    {
+      "step": 5,
+      "name": "thread-link",
+      "status": "completed",
+      "tdd": true,
+      "summary": "테스트 ff0a319 · 구현 9650092 · 트랙과 Inbox 스레드 잇기(이름 앞머리 → PR 머리 브랜치 → 첨부 경로)"
+    },
+    {
+      "step": 6,
+      "name": "board-left",
+      "status": "completed",
+      "tdd": true,
+      "summary": "테스트 34df56b · 구현 5516eea · 테스트 고침 3b8e9a2(검증 쪽 빈칸: 왼쪽 「승인」 줄을 보던 herdr 테스트) · 왼쪽 상태판 Finn 차례 빼기 · ⏸ 줄"
+    },
+    {
+      "step": 7,
+      "name": "board-inbox-loop",
+      "status": "completed",
+      "tdd": true,
+      "summary": "테스트 425bdda · 구현 34c6d40 · 테스트 고침 9db622b(검증 쪽: 트랙 열리기 전 바퀴를 잡던 경합) · 답 대기 · blocked-hold · 결정 대기 알림 · board.json 새 꼴"
+    },
+    {
+      "step": 8,
+      "name": "gh-extras",
+      "status": "completed",
+      "tdd": true,
+      "summary": "테스트 3feb219 · 구현 7406b0b · 머지 목록 · 하네스 릴리스 · dotfiles · 볼트 · 설치본 · 최근 일"
+    },
+    {
+      "step": 9,
+      "name": "panel-render",
+      "status": "completed",
+      "tdd": true,
+      "summary": "테스트 f83c2de · 구현 cb52706 · 오른쪽 칸 그리기 render_panel(묶음 · 번호 · 표식 · OSC 8 링크 · 자르기 순서) · _epoch_of 코어로 옮김"
+    },
+    {
+      "step": 10,
+      "name": "panel-app",
+      "status": "completed",
+      "tdd": true,
+      "summary": "테스트 a8877ea · 구현 eff6a55 · 오른쪽 칸 앱(숫자 키 → plannotator inbox --open, 다시 그리기). 판정 뒤 herdr 포함 전체 테스트 1회 통과"
+    },
+    {
+      "step": 11,
+      "name": "layout-half",
+      "status": "completed",
+      "tdd": true,
+      "summary": "테스트 ae1aaae · 구현 1b40b3f · 지휘 탭 반반(왼쪽 지휘 0.75 위 · 상태판 아래 | 오른쪽 보는 칸)"
+    },
+    {
+      "step": 12,
+      "name": "real-env",
+      "status": "completed",
+      "tdd": false,
+      "kind": "measure",
+      "summary": "실측(검증 세션): 진짜 Inbox 읽기만 · 진짜 지휘 설정 · 진짜 gh · 시험 herdr 세션 · 사본 장부로 board 한 바퀴 → board.json 새 칸 · token 없음 · Inbox 파일 무변경 · 진짜 장부 무변경. view pty 81x40 · 40x20 그림 확인, ❓ 수 = plannotator 질문 상태 규칙으로 센 수. 숫자 키는 가짜 plannotator로 inbox --open 인자 확인 · 없는 번호는 열 스레드 없음. seat up 배치 실측 120x40: 지휘 60x30 · 상태판 60x10 | 보는 칸 60x40. 옛 배치 옮기기: pane move --new-tab → pane move --tab --target-pane --split down --ratio 0.75 → pane resize --direction right --amount 0.1(같은 탭 안 move는 changed:false). 화면은 리뷰 전 지휘에 보냄. 열린 결정: 오래 기다린 시간 꼴(분만 → 시간 · 일)"
+    },
+    {
+      "step": 13,
+      "name": "review-fix-age-release",
+      "status": "completed",
+      "tdd": true,
+      "summary": "테스트 205cd0c · 구현 6510b33 · 기다린 시간 n분/n시간/n일(wait_age) · 하네스 릴리스 대기 = first-parent PR 수(count_first_parent)"
+    },
+    {
+      "step": 14,
+      "name": "review-fix-1",
+      "status": "completed",
+      "tdd": true,
+      "summary": "테스트 ed7c272 · 구현 a3a6529 · 리뷰 1회차 🟡 셋(왼쪽 상태판 바깥 글 거르기 · 꼴 틀린 Inbox 폴더 건너뛰기 · Inbox가 늦게 보인 첫 바퀴 알림)"
+    }
+  ],
+  "reviews": [
+    {
+      "at": "2026-12-06T04:09:56+09:00",
+      "head": "6510b33",
+      "issues": [
+        "🟡 왼쪽 상태판 ⏸ 사유 · 단계 글이 제어 신호를 안 거름",
+        "🟡 꼴 틀린 Inbox 레코드 하나가 상태판 바퀴를 멈춤",
+        "🟡 첫 바퀴에 Inbox · 지휘 설정이 없으면 이미 있던 Stopped 질문 알림이 울림",
+        "🟢 테스트: 시스템 파이썬 3.9 HOME 캐시로 상태 폴더 무변경 테스트 실패(테스트 쪽 고침)",
+        "🟢 inbox.json url 꼴 검사 없음 · 잘린 줄 번호도 숫자 키로 열림(반영 안 함)"
+      ]
+    },
+    {
+      "at": "2026-12-06T04:18:14+09:00",
+      "head": "a3a6529",
+      "issues": [
+        "지적 없음(고친 곳만 대조). 🟢 반영 안 함: 지휘 설정에 레포가 나중에 더해지면 그 레포의 이미 있던 Stopped 질문이 한 번 울릴 수 있음(새 레포라 처음 보는 질문)"
+      ]
+    }
+  ]
+}

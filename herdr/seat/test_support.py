@@ -134,6 +134,9 @@ class HerdrSession:
             "SEAT_NOTIFY_LOG": str(self.notify_log),
             # 사용자 ~/.claude/conductor.json을 읽어 진짜 gh를 부르지 않게 늘 시험 폴더를 가리킨다(파일은 테스트가 만든다)
             "SEAT_CONDUCTOR_CONF": str(self.tmp / "conductor.json"),
+            # 사용자 ~/.plannotator/inbox · 플러그인 목록을 읽지 않게(없는 경로 = Inbox 없음 · 설치본 모름)
+            "SEAT_INBOX_DIR": str(self.tmp / "inbox"),
+            "SEAT_PLUGINS_JSON": str(self.tmp / "installed_plugins.json"),
         }
         self.conductor_conf = self.tmp / "conductor.json"
         extra = dict(extra_env or {})
@@ -249,7 +252,8 @@ class HerdrSession:
 GIT = shutil.which("git")
 
 FAKE_GH_PY = r'''#!/usr/bin/env python3
-"""가짜 gh. 답은 $FAKE_GH_ROOT/<레포 폴더 이름>/open.json · merged/<브랜치의 /를 __로>.json (없으면 []).
+"""가짜 gh(2.21에 있는 인자만). 답은 $FAKE_GH_ROOT/<레포 폴더 이름>/open.json · merged/<브랜치의 /를 __로>.json ·
+merged_list.json · release.json · commits.json (없으면 []).
 $FAKE_GH_ROOT/fail이 있으면 종료 1, garbage가 있으면 JSON 아닌 글. 부른 cwd · 인자는 calls.jsonl에 한 줄씩."""
 import json, os, sys
 from pathlib import Path
@@ -266,8 +270,14 @@ if (root / "garbage").exists():
 repo = Path(os.getcwd()).name
 if args[:2] == ["pr", "list"] and "--head" in args:
     p = root / repo / "merged" / (args[args.index("--head") + 1].replace("/", "__") + ".json")
+elif args[:2] == ["pr", "list"] and args[2:4] == ["--state", "merged"]:
+    p = root / repo / "merged_list.json"
 elif args[:2] == ["pr", "list"]:
     p = root / repo / "open.json"
+elif args == ["api", "repos/{owner}/{repo}/commits?path=plugins/claude-harness/.claude-plugin/plugin.json&per_page=1"]:
+    p = root / repo / "release.json"
+elif args == ["api", "repos/{owner}/{repo}/commits?per_page=100"]:
+    p = root / repo / "commits.json"
 else:
     sys.stderr.write("가짜 gh가 모르는 인자\n")
     sys.exit(2)
@@ -302,6 +312,26 @@ class FakeGh:
         d = self.root / repo / "merged"
         d.mkdir(parents=True, exist_ok=True)
         (d / (branch.replace("/", "__") + ".json")).write_text(json.dumps(prs), encoding="utf-8")
+
+    def answer_merged_list(self, repo: str, prs: list) -> None:
+        """`gh pr list --state merged …`(--head 없음) 답."""
+        (self.root / repo).mkdir(exist_ok=True)
+        (self.root / repo / "merged_list.json").write_text(json.dumps(prs, ensure_ascii=False), encoding="utf-8")
+
+    def answer_release(self, repo: str, sha: str) -> None:
+        """하네스 plugin.json을 마지막으로 바꾼 커밋(`gh api …commits?path=…&per_page=1`) 답."""
+        (self.root / repo).mkdir(exist_ok=True)
+        (self.root / repo / "release.json").write_text(json.dumps([{"sha": sha}]), encoding="utf-8")
+
+    def answer_commits(self, repo: str, shas: list, parents: dict = None) -> None:
+        """최신부터 커밋 목록(`gh api …commits?per_page=100`) 답. 항목마다 gh 꼴 그대로 parents([{sha}])가 있다.
+        parents를 안 주면 한 줄로 이어진다(각 커밋의 부모 = 목록의 다음 커밋). 주면 {sha: [부모 sha …]}."""
+        (self.root / repo).mkdir(exist_ok=True)
+        rows = []
+        for i, s in enumerate(shas):
+            ps = (parents or {}).get(s, [shas[i + 1]] if i + 1 < len(shas) else [])
+            rows.append({"sha": s, "parents": [{"sha": p} for p in ps]})
+        (self.root / repo / "commits.json").write_text(json.dumps(rows), encoding="utf-8")
 
     def set_mode(self, mode) -> None:
         """None · "fail" · "garbage"."""

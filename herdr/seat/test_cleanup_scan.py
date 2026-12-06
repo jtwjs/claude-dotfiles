@@ -67,6 +67,20 @@ class 지휘_설정_읽기(TmpCase):
         self.assertEqual(got["repos"], [real(home / "r1")])
 
 
+    def test_지휘_설정의_볼트_경로를_읽는다(self):
+        """seat-panel step 7: secondBrain.path → vault(물결표를 풀고 실제 경로). 없으면 None."""
+        home = self.tmp / "home"
+        (home / "wiki").mkdir(parents=True)
+        conf = self.tmp / "conductor.json"
+        self.env({"SEAT_CONDUCTOR_CONF": str(conf), "HOME": str(home)})
+        conf.write_text(json.dumps({"seat": "~", "repos": [], "secondBrain": {"path": "~/wiki"}}), encoding="utf-8")
+        self.assertEqual(seat.conductor_conf()["vault"], real(home / "wiki"))
+        for brain in ({}, {"path": 3}, "x"):
+            conf.write_text(json.dumps({"seat": "~", "repos": [], "secondBrain": brain}), encoding="utf-8")
+            self.assertIsNone(seat.conductor_conf()["vault"], brain)
+        conf.write_text(json.dumps({"seat": "~", "repos": []}), encoding="utf-8")
+        self.assertIsNone(seat.conductor_conf()["vault"])
+
 class 머지된_worktree_찾기(TmpCase):
     """gh_scan — worktree 다섯: ok(후보) · dirty(추적 안 된 파일) · moved(머지 뒤 커밋) · locked · open(머지 PR 없음)."""
 
@@ -120,22 +134,14 @@ class 머지된_worktree_찾기(TmpCase):
         self.assertTrue((self.wt["dirty"] / "new.txt").exists())
         self.assertEqual(git(self.repo, "worktree", "list", "--porcelain"), before)
 
-    def test_초안_PR은_머지_대기가_아니다(self):
-        r = seat.gh_scan(self.conf, None, NOW)
-        self.assertEqual(r["prs"], [{"repo": "demo", "number": 186, "title": "정리 줄"}])
-
-    def test_열린_PR이_없으면_머지_대기가_0이다(self):
-        self.gh.answer_open("demo", [])
-        r = seat.gh_scan(self.conf, None, NOW)
-        self.assertIs(r["ok"], True)
-        self.assertEqual(r["prs"], [])
-
     def test_gh가_실패하면_ok가_거짓이고_후보를_새로_늘리지_않는다(self):
-        prev = {"ok": True, "last_ok": 100.0, "prs": [{"repo": "demo", "number": 1, "title": "전"}], "candidates": []}
+        prev = {"ok": True, "last_ok": 100.0, "candidates": [],
+                "merged": [{"repo": "demo", "number": 1, "title": "전", "merged_at": 90.0}]}
         self.gh.set_mode("fail")
         r = seat.gh_scan(self.conf, prev, NOW)
-        self.assertEqual(r, {"ok": False, "last_ok": 100.0, "prs": prev["prs"], "candidates": []})
-        self.assertEqual(seat.gh_scan(self.conf, None, NOW), {"ok": False, "last_ok": None, "prs": [], "candidates": []})
+        self.assertEqual((r["ok"], r["last_ok"], r["merged"], r["candidates"]), (False, 100.0, prev["merged"], []))
+        none = seat.gh_scan(self.conf, None, NOW)
+        self.assertEqual((none["ok"], none["last_ok"], none["merged"], none["candidates"]), (False, None, [], []))
         self.gh.set_mode(None)
         empty_bin = self.tmp / "no-gh"
         empty_bin.mkdir()
@@ -152,7 +158,7 @@ class 머지된_worktree_찾기(TmpCase):
 
     def test_gh가_다시_성공하면_마지막_성공_시각이_바뀐다(self):
         self.gh.set_mode("fail")
-        r1 = seat.gh_scan(self.conf, {"ok": True, "last_ok": 100.0, "prs": [], "candidates": []}, NOW)
+        r1 = seat.gh_scan(self.conf, {"ok": True, "last_ok": 100.0, "merged": [], "candidates": []}, NOW)
         self.assertEqual(r1["last_ok"], 100.0)
         self.gh.set_mode(None)
         r2 = seat.gh_scan(self.conf, r1, NOW + 300)

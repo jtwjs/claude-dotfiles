@@ -26,7 +26,7 @@ CSID = "00000000-0000-0000-0000-0000000000c1"
 CWD = "/tmp/fake/wt-alpha"
 CCWD = "/tmp/fake/conductor"
 ENV_KEYS = ("SEAT_STATE_DIR", "SEAT_CLAUDE_PROJECTS", "SEAT_NOTIFY_LOG", "SEAT_CLAUDE_JSON", "SEAT_CONDUCTOR_CONF",
-            "PATH")
+            "SEAT_INBOX_DIR", "SEAT_PLUGINS_JSON", "PATH")
 
 
 def utc(epoch: float) -> str:
@@ -89,6 +89,9 @@ class GuardTest(unittest.TestCase):
         os.environ["SEAT_CLAUDE_JSON"] = str(self.root / "claude.json")
         # 없는 파일 → 지휘 설정 없음. 이게 없으면 BoardLoop가 사용자 지휘 설정을 읽고 진짜 gh를 부른다
         os.environ["SEAT_CONDUCTOR_CONF"] = str(self.root / "conductor.json")
+        # 없는 폴더 · 파일 → Inbox 없음 · 설치본 모름. 이게 없으면 사용자 Inbox 자료와 플러그인 목록을 읽는다
+        os.environ["SEAT_INBOX_DIR"] = str(self.root / "inbox")
+        os.environ["SEAT_PLUGINS_JSON"] = str(self.root / "installed_plugins.json")
 
     def _restore_env(self):
         for k, v in self._env.items():

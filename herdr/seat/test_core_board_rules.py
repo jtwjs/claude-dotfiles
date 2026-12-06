@@ -189,26 +189,6 @@ class 같은_트랙_다른_칸이_일하는_동안(unittest.TestCase):
         self.assertEqual(sorted(r["kind"] for r in t.records), ["logged", "logged"])
 
 
-class 새_질문_고르기(unittest.TestCase):
-    """new_alerts."""
-
-    Q1 = {"label": "F1", "blocks": True, "track": "t", "title": "가"}
-    Q2 = {"label": "F2", "blocks": True, "track": "t", "title": "나"}
-    Q3 = {"label": "F3", "blocks": False, "track": "t", "title": "다"}
-
-    def test_상태판_첫_바퀴에는_열린_질문으로_울리지_않는다(self):
-        alerts, seen = seat.new_alerts(set(), [self.Q1, self.Q3], first=True)
-        self.assertEqual(alerts, [])
-        self.assertEqual(seen, {"F1", "F3"})
-
-    def test_트랙을_멈추는_새_질문만_한_번_고른다(self):
-        alerts, seen = seat.new_alerts({"F1"}, [self.Q1, self.Q2, self.Q3], first=False)
-        self.assertEqual([q["label"] for q in alerts], ["F2"])
-        self.assertTrue({"F1", "F2", "F3"} <= seen)
-        again, _ = seat.new_alerts(seen, [self.Q1, self.Q2, self.Q3], first=False)
-        self.assertEqual(again, [])
-
-
 class 헛깨움_판정(unittest.TestCase):
     """transcript_events · wake_verdicts."""
 
