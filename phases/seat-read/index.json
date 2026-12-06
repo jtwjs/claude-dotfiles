@@ -50,9 +50,9 @@
     {
       "step": 7,
       "name": "review-fix-2",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 ec0243c"
+      "summary": "테스트 ec0243c · 구현 677206a · 꽉 찬 상태판 마지막 줄 유지 · 좁은 칸 첫 열 상한 · 잘린 줄 숫자 키 없음"
     }
   ],
   "reviews": [
@@ -67,6 +67,11 @@
         "칸이 낮아 잘린 줄의 스레드도 숫자 키로 열림"
       ],
       "deep": "code-reviewer 1회: 🔴 0 · 🟡 2 · 🟢 4(1 반영, 3 보류)"
+    },
+    {
+      "at": "2026-12-06T14:23:08+0900",
+      "head": "677206acc0257ae11e8f864394ef71c3c60e1498",
+      "issues": []
     }
   ]
 }
