@@ -14,9 +14,9 @@
     {
       "step": 2,
       "name": "board-alt-screen",
-      "status": "pending",
+      "status": "completed",
       "tdd": false,
-      "summary": "테스트 a423e3d(회귀 지킴이, tdd 아님)"
+      "summary": "테스트 a423e3d(회귀 지킴이, tdd 아님) · 구현 550aa92 · 상태판을 대체 화면에서 board_frame으로 줄마다 그림"
     },
     {
       "step": 3,
