@@ -140,44 +140,6 @@ class 상태판_그리기(unittest.TestCase):
             self.assertIn(word, lines_of(model(conductor={"name": "c", "state": state}), 120)[0], state)
         self.assertIn("지휘 없음", lines_of(model(conductor=None), 120)[0])
 
-    def test_Finn_차례에_승인_질문_PR이_한_줄씩_있고_질문_줄에_이름표가_있다(self):
-        lines = lines_of(model())
-        self.assertIn("Finn 차례 3", lines)
-        q = next(i for i, l in enumerate(lines) if "F2" in l)
-        b = next(i for i, l in enumerate(lines) if "승인" in l and "claude-dotfiles-demo-impl" in l)
-        p = next(i for i, l in enumerate(lines) if "PR" in l and "claude-harness#186" in l)
-        self.assertIn("⛔", lines[q])
-        self.assertIn("demo", lines[q])
-        self.assertIn("설계서 그리기", lines[q])
-        self.assertIn("4분", lines[b])
-        self.assertIn("정리 줄", lines[p])
-        self.assertLess(q, b)
-        self.assertLess(b, p)
-
-    def test_멈추지_않는_질문은_승인_뒤에_온다(self):
-        finn = MODEL["finn"] + [{"kind": "question", "label": "F3", "track": "claude-dotfiles-demo",
-                                 "title": "보통 질문", "blocks": False}]
-        lines = lines_of(model(finn=finn))
-        b = next(i for i, l in enumerate(lines) if "승인" in l)
-        f3 = next(i for i, l in enumerate(lines) if "F3" in l)
-        p = next(i for i, l in enumerate(lines) if "claude-harness#186" in l)
-        self.assertLess(b, f3)
-        self.assertLess(f3, p)
-        self.assertNotIn("⛔", lines[f3])
-
-    def test_Finn_차례가_없으면_한_줄로_없음을_보인다(self):
-        lines = lines_of(model(finn=[]))
-        self.assertIn("Finn 차례 없음", lines)
-        self.assertFalse(any(l.startswith("Finn 차례 0") for l in lines))
-
-    def test_gh가_실패하면_PR_자리에_확인_실패와_마지막_성공_시각이_있다(self):
-        lines = lines_of(model(gh={"ok": False, "last_ok": LAST_OK}))
-        fail = [l for l in lines if "gh 확인 실패" in l]
-        self.assertEqual(len(fail), 1)
-        self.assertIn(hhmm(LAST_OK), fail[0])
-        never = [l for l in lines_of(model(gh={"ok": False, "last_ok": None})) if "gh 확인 실패" in l]
-        self.assertIn("-", never[0])
-
     def test_트랙_줄에_기호_이름_막대_3_5_step_분이_있다(self):
         line = next(l for l in lines_of(model()) if "▓▓▓░░" in l)
         for part in ("▶", "demo 검증", "3/5", "step-c", "3분"):

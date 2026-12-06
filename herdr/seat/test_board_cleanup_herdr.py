@@ -16,9 +16,15 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from test_board_herdr import FAST, local_midnight
-from test_board_questions_herdr import QuestionBoardTest
-from test_support import GIT, SEAT_PY, FakeGh, HerdrSession, add_worktree, clean_env, make_repo
+from test_board_herdr import FAST, BoardTest, local_midnight
+from test_support import GIT, SEAT_PY, FakeGh, HerdrSession, add_worktree, clean_env, git, make_repo
+
+
+class QuestionBoardTest(BoardTest):
+    """옛 test_board_questions_herdr의 도우미 중 남은 것(seat-panel step 2가 질문 명령을 지웠다)."""
+
+    def wait_text(self, word, timeout=10):
+        return self.s.wait_for(lambda: (lambda t: t if word in t else "")(self.board_text()), timeout=timeout)
 
 QUICK = ("--timeout-min", "0.05")  # 3초
 LONG = ("--timeout-min", "15")
@@ -60,14 +66,18 @@ class Given_칸_메타데이터(QuestionBoardTest):
         return self.s.herdr("pane", "get", pane)["result"]["pane"]["revision"]
 
     def test_칸마다_step과_waiting_토큰을_보고하고_blocked면_승인_창이다(self):
+        if GIT is None:
+            self.skipTest("git이 없다")
+        # seat-panel step 3: 트랙 줄 단계는 그 브랜치가 바꾼 phase만 본다 → 일하는 폴더를 origin 있는 레포로
+        upstream = make_repo(self.s.tmp, "upstream")
+        git(self.s.tmp, "clone", "-q", str(upstream), str(self.s.work))
+        git(self.s.work, "checkout", "-q", "-b", "f/demo")
         phase = self.s.work / "phases" / "demo"
         phase.mkdir(parents=True)
         (phase / "index.json").write_text(json.dumps({"steps": [
             {"step": 1, "name": "step-a", "status": "completed"}, {"step": 2, "name": "step-b", "status": "pending"}]}))
         self.up(*LONG, *FAST)
         alpha = self.track("alpha")
-        beta = self.track("beta")
-        self.ask("베타 질문", track="beta")
         self.s.report(alpha, "blocked")
         a = self.s.wait_for(lambda: (lambda t: t if t.get("waiting") == "승인 창" else None)(self.tokens(alpha)),
                             timeout=10)
@@ -79,9 +89,6 @@ class Given_칸_메타데이터(QuestionBoardTest):
         line = self.s.wait_for(lambda: self.board_line("step-b"), timeout=10)
         self.assertIsNotNone(line, self.board_text())
         self.assertTrue(line.rstrip().endswith(" " + step.split(" ")[-1]), (line, step))
-        b = self.s.wait_for(lambda: (lambda t: t if t.get("waiting") == "답 대기" else None)(self.tokens(beta)),
-                            timeout=10)
-        self.assertIsNotNone(b, self.tokens(beta))
 
     def test_칸_메타데이터는_값이_같으면_다시_보고하지_않는다(self):
         self.up(*LONG, *FAST)
@@ -92,9 +99,7 @@ class Given_칸_메타데이터(QuestionBoardTest):
         r1 = self.revision(alpha)
         time.sleep(3)  # 0.5초 바퀴 여섯 번 — 값이 같고 30초가 안 지났다
         self.assertEqual(self.revision(alpha), r1)
-        self.ask("알파 질문", track="alpha")
-        got = self.s.wait_for(lambda: self.tokens(alpha).get("waiting") == "답 대기", timeout=10)
-        self.assertTrue(got, self.tokens(alpha))
+        # 「답 대기」 waiting 토큰은 seat-panel step 7 test_board_inbox_herdr가 Inbox 질문으로 본다
 
 
 class Given_오늘_깨움(QuestionBoardTest):
@@ -260,16 +265,23 @@ class Given_지울_worktree(CleanupBoardTest):
         self.assertEqual(ins[1], self.expected_line(), ins)
 
     def test_gh가_실패하면_확인_실패와_마지막_성공_시각이_보이고_상태판이_돈다(self):
-        self.gh.answer_open("demo", [{"number": 186, "title": "정리 줄", "isDraft": False, "headRefName": "f/x"}])
+        # seat-panel: gh 실패 표시는 오른쪽 칸 몫이라 왼쪽 상태판 글 대신 board.json gh 칸으로 본다
+        path = self.s.state / "board.json"
+
+        def gh_state():
+            try:
+                return json.loads(path.read_text(encoding="utf-8")).get("gh") or {}
+            except (OSError, ValueError):
+                return {}
         self.up(*LONG, *FAST, *GH_FAST)
-        self.assertTrue(self.wait_text("demo#186"), self.board_text())
-        ok_at = time.time()
+        ok = self.s.wait_for(lambda: (lambda g: g if g.get("ok") and g.get("last_ok") else None)(gh_state()),
+                             timeout=15)
+        self.assertTrue(ok, gh_state())
         self.gh.set_mode("fail")
-        text = self.wait_text("gh 확인 실패", timeout=10)
-        line = next((l for l in text.splitlines() if "gh 확인 실패" in l), "")
-        self.assertRegex(line, r"마지막 \d\d:\d\d", self.board_text())
-        hhmm = {datetime.fromtimestamp(t).strftime("%H:%M") for t in (ok_at - 60, ok_at - 2, ok_at)}
-        self.assertTrue(any(h in line for h in hhmm), (line, hhmm))
+        failed = self.s.wait_for(lambda: (lambda g: g if g.get("ok") is False else None)(gh_state()), timeout=10)
+        self.assertTrue(failed, gh_state())
+        self.assertIsNotNone(failed["last_ok"], "마지막 성공 시각은 남는다")
+        self.assertLessEqual(failed["last_ok"], time.time())
         at1 = json.loads((self.s.state / "board.json").read_text(encoding="utf-8"))["at"]
         time.sleep(2)
         at2 = json.loads((self.s.state / "board.json").read_text(encoding="utf-8"))["at"]

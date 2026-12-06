@@ -59,10 +59,10 @@ class BoardTest(unittest.TestCase):
         return self.s.agent("conductor-seat")["pane_id"]
 
     def board_pane(self) -> str:
-        """지휘 탭 오른쪽 위 칸(seat up이 상태판을 띄운 칸). 아래 보는 칸과 가른다."""
+        """seat up이 상태판을 띄운 칸: 지휘 칸이 아닌 두 칸 중 낮은 쪽(보는 칸은 늘 더 높다)."""
         cp = self.conductor_pane()
         layout = self.s.herdr("pane", "layout", "--pane", cp)["result"]["layout"]
-        return min((p for p in layout["panes"] if p["pane_id"] != cp), key=lambda p: p["rect"]["y"])["pane_id"]
+        return min((p for p in layout["panes"] if p["pane_id"] != cp), key=lambda p: p["rect"]["height"])["pane_id"]
 
     def board_text(self) -> str:
         return self.s.read_pane(self.board_pane())
@@ -163,8 +163,11 @@ class Given_트랙_상태가_바뀔_때(BoardTest):
         self.assertIn("alpha-verify", first[0]["body"])
         time.sleep(2)
         self.assertEqual(len([n for n in self.notes() if n["title"] == "승인 대기"]), 1)
-        line = self.board_line("승인")
-        self.assertTrue(line and "alpha-verify" in line, self.board_text())
+        # seat-panel: 승인 창 줄은 오른쪽 칸 몫이라 board.json finn 항목으로 본다
+        model = json.loads((self.s.state / "board.json").read_text(encoding="utf-8"))
+        blocked = [f for f in model["finn"] if f.get("kind") == "blocked"]
+        self.assertEqual([f["name"] for f in blocked], ["alpha-verify"], model["finn"])
+        self.assertIn("!", self.track_line("alpha") or "", self.board_text())
 
     def test_idle_시간_초과면_지휘_칸에_한_줄이_들어간다(self):
         self.up("--timeout-min", "0.05", *FAST)
@@ -261,6 +264,35 @@ class Given_대화_기록이_있을_때(BoardTest):
         head = self.s.wait_for(lambda: (lambda h: h if "출력 412k" in h else None)(
             (self.board_text().splitlines() or [""])[0]), timeout=10)
         self.assertIsNotNone(head, self.board_text())
+
+
+class Given_board_json(BoardTest):
+    LONG = ("--timeout-min", "15")
+
+    def test_상태판이_board_json을_쓴다(self):
+        self.up(*self.LONG, *FAST)
+        self.track()
+        path = self.s.state / "board.json"
+
+        def has_track():
+            try:
+                m = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return None
+            return m if any(t.get("name") == "alpha-verify" for t in m.get("tracks", [])) else None
+        model = self.s.wait_for(has_track, timeout=10)
+        self.assertIsNotNone(model, path.read_text(encoding="utf-8") if path.exists() else "board.json 없음")
+        self.assertLess(abs(model["at"] - time.time()), 30)
+        self.assertEqual(model["conductor"]["name"], "conductor-seat")
+        self.assertEqual(sorted(model["wakes"]), ["idle", "today", "unknown"])
+        self.assertEqual(model["finn"], [])
+        self.assertIsNone(model["cleanup"], "지휘 설정이 없으면 정리는 None")
+        track = next(t for t in model["tracks"] if t["name"] == "alpha-verify")
+        self.assertEqual((track["track"], track["role"]), ("alpha", "verify"))
+        self.assertEqual(os.path.realpath(track["worktree"]), os.path.realpath(str(self.s.work)))
+        for _ in range(20):  # 바꿔 쓰는 중에도 늘 온전한 JSON이다(같은 폴더 임시 파일 → os.replace)
+            json.loads(path.read_text(encoding="utf-8"))
+            time.sleep(0.05)
 
 
 if __name__ == "__main__":
