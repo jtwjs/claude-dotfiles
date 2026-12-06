@@ -21,9 +21,9 @@
     {
       "step": 3,
       "name": "panel-mine-first",
-      "status": "pending",
+      "status": "completed",
       "tdd": true,
-      "summary": "테스트 fe366c0"
+      "summary": "테스트 fe366c0 · 구현 515fa1c · 보는 칸을 내 차례 먼저(급한 순 · 줄 끝 기다린 시간 · 숫자 키)로"
     },
     {
       "step": 4,
