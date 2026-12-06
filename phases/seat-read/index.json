@@ -22,7 +22,8 @@
       "step": 3,
       "name": "panel-mine-first",
       "status": "pending",
-      "tdd": true
+      "tdd": true,
+      "summary": "테스트 fe366c0"
     },
     {
       "step": 4,
