@@ -16,7 +16,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
-from test_support import REPO_HERDR_CONFIG, SEAT_PY, HerdrSession, clean_env
+from test_support import HERDR, REPO_HERDR_CONFIG, SEAT_PY, HerdrSession, clean_env, parse_json
 
 FAST = ("--interval", "0.5")
 LONG = ("--timeout-min", "15")
@@ -110,6 +110,29 @@ class Given_트랙이_없을_때(BoardTest):
         self.assertRegex(head, r"^지휘 쉼 · 깨움 0 · 헛깨움 0 · 출력 \?( · Inbox 없음)?( +\d\d:\d\d 기준)?$", text)
         self.assertIn("열린 트랙 없음", text)
         self.assertIn("정리 지휘 설정 없음", text)
+
+
+class Given_대체_화면(BoardTest):
+    """seat-read AC-9: 상태판은 대체 화면에서 그려 지난 기록에 같은 묶음을 쌓지 않는다."""
+
+    def recent_text(self, pane: str) -> str:
+        r = subprocess.run([HERDR, "--session", self.s.name, "pane", "read", pane, "--source", "recent",
+                            "--lines", "500"], env=clean_env(), capture_output=True, text=True, timeout=30)
+        data = parse_json(r.stdout)
+        if isinstance(data, dict):
+            res = data.get("result", data)
+            return res if isinstance(res, str) else json.dumps(res, ensure_ascii=False)
+        return r.stdout
+
+    def test_상태판이_여러_바퀴_돌아도_지난_기록에_머리_줄이_한_번이다(self):
+        self.up(*LONG, *FAST)
+        pane = self.board_pane()
+        self.assertTrue(self.s.wait_for(lambda: "지휘 쉼" in self.board_text(), timeout=10), self.board_text())
+        time.sleep(3)  # 0.5초 바퀴 여섯 번
+        recent = self.recent_text(pane)
+        heads = [l for l in recent.splitlines() if l.startswith("지휘 ")]
+        self.assertEqual(len(heads), 1, recent)
+        self.assertEqual(sum(1 for l in recent.splitlines() if l.startswith("정리 ")), 1, recent)
 
 
 class Given_레포_설정(unittest.TestCase):
