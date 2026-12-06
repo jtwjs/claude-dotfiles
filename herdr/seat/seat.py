@@ -2115,16 +2115,24 @@ class BoardLoop:
 
 def cmd_board(h: Herdr, a) -> int:
     loop = BoardLoop(h, a.conductor, a.timeout_min, a.gh_interval)
+    fout = sys.stdout.fileno()
     try:
+        # 대체 화면: 바퀴마다 그린 묶음이 지난 기록에 쌓이지 않게 한다
+        _write_all(fout, b"\x1b[?1049h\x1b[?25l")
         while True:
             # 마지막 칸에 닿으면 접히는 터미널이 있어 한 칸 남긴다
-            width = max(20, shutil.get_terminal_size((81, 24)).columns - 1)
+            size = shutil.get_terminal_size((81, 24))
+            width, rows = max(20, size.columns - 1), max(3, size.lines)
             text = loop.once(time.time(), width)
-            sys.stdout.write("\x1b[H\x1b[2J" + text)
-            sys.stdout.flush()
+            _write_all(fout, board_frame(text, rows).encode("utf-8"))
             time.sleep(a.interval)
     except KeyboardInterrupt:
         return 0
+    finally:
+        try:
+            _write_all(fout, b"\x1b[0m\x1b[?25h\x1b[?1049l")
+        except OSError:
+            pass
 
 
 # ---- 지휘 설정 · 머지된 worktree 찾기 · 검사 수 (셸, 아무것도 지우지 않는다) ----
