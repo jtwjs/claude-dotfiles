@@ -93,6 +93,8 @@ class Given_빈_값과_경계(PanelTest):
     def test_board_json이_없으면_상태판_기록_없음이다(self):
         v = self.view()
         self.assertIsNotNone(v.wait_text("상태판 기록 없음"), v.text())
+        self.assertIn("내 차례", v.text(), "seat-read: 기록이 없을 때도 머리 낱말은 「내 차례」다")
+        self.assertNotIn("Finn 차례", v.text())
         v.send("1")
         v.pump(1.0)
         self.assertEqual(self.calls(), [], "그릴 줄이 없으면 숫자 키도 아무것도 열지 않는다")
