@@ -105,8 +105,8 @@ class Given_비정상_입력(PanelTest):
         finn = [dict(f, thread=bad) if f.get("thread") == "msg_X1xxxx" else f for f in MODEL["finn"]]
         self.board(threads=threads, finn=finn)
         v = self.view()
-        self.assertIsNotNone(v.wait_text("[2] tut"), v.text())
-        for key in ("2", "9", "3"):  # 스레드 없는 줄 · 없는 번호 · 꼴이 틀린 스레드 id
+        self.assertIsNotNone(v.wait_text("결과 채점"), v.text())
+        for key in ("9", "7", "4"):  # 없는 번호 · 숫자 키 줄 수 밖 · 꼴이 틀린 스레드 id(seat-read: 스레드 없는 줄엔 숫자가 없다)
             with self.subTest(key=key):
                 v.send(key)
                 self.assertIsNotNone(v.wait_text("열 스레드 없음"), v.text())
@@ -119,7 +119,7 @@ class Given_실패_경로(PanelTest):
         (self.bin / "plannotator").unlink()
         self.board()
         v = self.view()
-        self.assertIsNotNone(v.wait_text("[1] lrn"), v.text())
+        self.assertIsNotNone(v.wait_text("결과 채점"), v.text())
         v.send("1")
         self.assertIsNotNone(v.wait_text("plannotator 없음"), v.text())
 
@@ -144,13 +144,13 @@ class Given_상태가_바뀐_뒤(PanelTest):
     def test_숫자_키는_그_줄_스레드로_plannotator_inbox_open을_부른다(self):
         self.board()
         v = self.view()
-        self.assertIsNotNone(v.wait_text("[1] lrn"), v.text())
+        self.assertIsNotNone(v.wait_text("결과 채점"), v.text())
         v.send("1")
         self.assertIsNotNone(v.wait_text("스레드 여는 중"), v.text())
         got = v.wait_for(lambda t: self.calls(), timeout=5)
         self.assertIsNotNone(got, "가짜 plannotator가 불려야 한다")
         self.assertEqual(self.calls(), [["inbox", "--open", "msg_L1llll"]])
-        v.send("4")
+        v.send("6")  # seat-read: 숫자 키는 급한 순 내 차례 줄 차례(6 = panel 머지 줄)
         self.assertIsNotNone(v.wait_for(lambda t: len(self.calls()) == 2, timeout=5), self.calls())
         self.assertEqual(self.calls()[1], ["inbox", "--open", "msg_P1pppp"])
         self.assertIsNone(v.proc.poll(), "여는 동안에도 칸은 계속 돈다")
@@ -171,10 +171,10 @@ class Given_다른_쓰기가_섞였을_때(PanelTest):
     def test_칸이_도는_동안_board_json이_바뀌면_다시_그린다(self):
         self.board()
         v = self.view()
-        self.assertIsNotNone(v.wait_text("[1] lrn 결과 채점"), v.text())
+        self.assertIsNotNone(v.wait_text("결과 채점"), v.text())
         threads = [dict(t, name="lrn · 새 주제") if t["id"] == "msg_L1llll" else t for t in MODEL["threads"]]
         self.board(threads=threads)
-        self.assertIsNotNone(v.wait_text("[1] lrn 새 주제", timeout=6), v.text())  # 키를 누르지 않았다
+        self.assertIsNotNone(v.wait_text("새 주제", timeout=6), v.text())  # 키를 누르지 않았다
 
 
 class Given_그_밖(PanelTest):
@@ -183,7 +183,7 @@ class Given_그_밖(PanelTest):
         self.board()
         before = self.snapshot(self.state, self.home)
         v = self.view()
-        self.assertIsNotNone(v.wait_text("[1] lrn"), v.text())
+        self.assertIsNotNone(v.wait_text("결과 채점"), v.text())
         v.send("2", "9", "tab", "enter", "esc", "down")
         v.pump(1.0)
         v.send("q")
@@ -200,7 +200,7 @@ class Given_seat_up(BoardTest):
     def test_seat_up이_오른쪽_칸을_띄운다(self):
         self.up()
         pane = self.view_pane()
-        got = self.s.wait_for(lambda: "숫자 키 = 그 트랙 스레드" in self.s.read_pane(pane), timeout=15)  # 새 칸에만 있는 줄
+        got = self.s.wait_for(lambda: "내 차례 0" in self.s.read_pane(pane), timeout=15)  # 새 칸에만 있는 줄
         self.assertTrue(got, self.s.read_pane(pane))
 
 
