@@ -2645,6 +2645,9 @@ def parse_keys(buf: bytes) -> Tuple[List[str], bytes]:
 
 
 _THREAD_ID_RE = re.compile(r"msg_[0-9A-Za-z]{6,64}")
+_INBOX_URL_RE = re.compile(r"http://(?:localhost|127\.0\.0\.1):[0-9]{1,5}/?")  # 이 맥의 Inbox 주소만 브라우저로 넘긴다
+VIEW_MSG_S = 3.0  # 연 뒤 이만큼 지나면 「스레드 엶」을 지운다(실패 문구는 남긴다)
+VIEW_OPEN_TIMEOUT_S = 5.0  # 주소 받기 · 브라우저 띄우기 각각 이보다 오래 걸리면 못 엶
 
 
 class Viewer:
@@ -2657,6 +2660,7 @@ class Viewer:
         self._mtime_seen: Optional[float] = -1.0
         self.row_threads: List[Optional[str]] = []  # 지난 frame의 번호 [n]마다 스레드 id
         self.message = ""
+        self.message_until: Optional[float] = None  # 이 시각이 지나면 문구를 지운다(None이면 남긴다)
 
     # ── 읽기 ──
     def reload(self) -> bool:
@@ -2682,21 +2686,41 @@ class Viewer:
         if k == "quit":
             return True
         if k in tuple("123456789"):
-            self.message = self._open(int(k))
+            self.message, ok = self._open(int(k))
+            self.message_until = time.time() + VIEW_MSG_S if ok else None
         return False
 
-    def _open(self, n: int) -> str:
+    def _open(self, n: int) -> Tuple[str, bool]:
+        """그 줄 스레드를 브라우저 앞으로 띄운다. 돌려줌: (문구, 열었나).
+
+        `plannotator inbox --open <스레드>`는 이미 열린 Inbox 창의 스레드만 바꾸고 브라우저를 앞으로 가져오지 않는다
+        (2026-12-06 실측). 그래서 탭을 열지 않는 --background로 주소만 받아 macOS open으로 띄운다.
+        """
         tid = self.row_threads[n - 1] if n <= len(self.row_threads) else None
         if not isinstance(tid, str) or not _THREAD_ID_RE.fullmatch(tid):
-            return "열 스레드 없음"
-        if shutil.which("plannotator") is None:
-            return "plannotator 없음"
+            return "열 스레드 없음", False
+        for exe in ("plannotator", "open"):
+            if shutil.which(exe) is None:
+                return f"못 엶 · {exe} 없음", False
         try:
-            subprocess.Popen(["plannotator", "inbox", "--open", tid], stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            cp = subprocess.run(["plannotator", "inbox", "--background"], stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=VIEW_OPEN_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            return "못 엶 · Inbox 응답 없음", False
         except OSError:
-            return "plannotator 실행 실패"
-        return "스레드 여는 중"
+            return "못 엶 · plannotator 실행 실패", False
+        first = (cp.stdout or "").strip().splitlines()[:1]
+        if cp.returncode != 0 or not first or not _INBOX_URL_RE.fullmatch(first[0]):
+            return "못 엶 · Inbox 주소 없음", False
+        url = first[0].rstrip("/") + "/#thread=" + tid
+        try:
+            cp = subprocess.run(["open", url], stdin=subprocess.DEVNULL, capture_output=True,
+                                timeout=VIEW_OPEN_TIMEOUT_S)
+        except (subprocess.TimeoutExpired, OSError):
+            return "못 엶 · 브라우저 실행 실패", False
+        if cp.returncode != 0:
+            return "못 엶 · 브라우저 실행 실패", False
+        return "스레드 엶", True
 
     # ── 그리기 ──
     def frame(self, width: int, rows: int, now: float) -> List[str]:
@@ -2704,6 +2728,8 @@ class Viewer:
             lines, self.row_threads = ["내 차례", "상태판 기록 없음"], []
         else:
             lines, self.row_threads = render_panel(self.board, width, rows, now)
+        if self.message_until is not None and now >= self.message_until:
+            self.message, self.message_until = "", None
         if self.message:
             lines = lines[:rows - 1] + [""] * (rows - 1 - len(lines)) + [self.message]
         # 화면 줄이 모두 지나는 한 곳: 바깥 글의 신호를 거른 뒤 신호는 0칸으로 세어 자른다
