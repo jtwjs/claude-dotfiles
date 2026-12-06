@@ -706,9 +706,28 @@ def wait_age(minutes) -> str:
     return f"{m // 1440}일"
 
 
+_PANEL_KIND = {"blocked": (0, _BLOCKED_WORD), "question": (1, "질문"), "doc": (2, "설계서"), "merge": (3, "머지")}
+_PANEL_KIND_W = 11
+_PANEL_KEYS_HINT = "숫자 키 = 그 줄의 Inbox 스레드 열기"
+
+
+def _num(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _styled_head(left: str, right: str, width: int, extra: str = "") -> str:
+    """굵은 left(+ 맨 extra) · 오른쪽 끝 흐린 right. right가 들어가지 않으면 뺀다."""
+    plain = _fit(left + extra, width)
+    styled = _sgr(1, left) + extra if plain == left + extra else _sgr(1, plain)
+    gap = width - display_width(plain) - display_width(right)
+    if right and gap >= 1:
+        styled += " " * gap + _sgr(2, right)
+    return styled
+
+
 def render_panel(model: dict, width: int, rows: int, now: float) -> Tuple[List[str], List[Optional[str]]]:
-    """board.json 모형 → (오른쪽 칸 줄들, 번호 [n]마다 스레드 id 또는 None). 줄 수는 rows 이하.
-    Finn 차례 → 볼트와 릴리스 → 최근 일 순으로 쌓고, 넘치면 뒤부터 자른다."""
+    """board.json 모형 → (보는 칸 줄들, 숫자 키 n마다 스레드 id). 줄 수는 rows 이하.
+    내 차례(급한 순) → 최근 일(최신 먼저) → 볼트와 릴리스 순으로 쌓고, 넘치면 뒤부터 자른다."""
     prefixes = model.get("repo_prefixes") or []
     finn = [f for f in model.get("finn") or [] if isinstance(f, dict)]
     tracks = [t for t in model.get("tracks") or [] if isinstance(t, dict)]
@@ -717,117 +736,125 @@ def render_panel(model: dict, width: int, rows: int, now: float) -> Tuple[List[s
     inbox = model.get("inbox") or {}
     url = inbox.get("url") if isinstance(inbox.get("url"), str) else None
 
+    # 1. 머리
     at = model.get("at")
     right = ""
-    if isinstance(at, (int, float)) and not isinstance(at, bool):
-        right = f"상태판 {int((now - at) // 60)}분 전" if now - at > BAR_STALE_S else f"↻ {_hhmm(at)}"
-    finn_part: List[str] = [_panel_head(f"Finn 차례 {len(finn)}", right, width)]
+    if _num(at):
+        right = f"상태판 {int((now - at) // 60)}분 전" if now - at > BAR_STALE_S else f"{_hhmm(at)} 기준"
+    lines: List[str] = [_styled_head(f"내 차례 {len(finn)}", right, width)]
     if not inbox.get("ok"):
-        finn_part.append("Inbox 없음")
+        lines.append("Inbox 없음")
+    lines.append("")
+
+    # 2. 내 차례: 종류 → 질문은 오래 기다린 것 먼저 → board.json 순서
+    def order(f: dict):
+        rank = _PANEL_KIND.get(f.get("kind"), (4, ""))[0]
+        since = f.get("since")
+        return (rank, (0, since) if f.get("kind") == "question" and _num(since) else (1, 0))
+
+    items = sorted(finn, key=order)
+    wheres = []
+    for f in items:
+        track = f.get("track")
+        wheres.append(_plain(_short_track(str(track), prefixes)) if track else _plain(f.get("project")))
+    where_w = max([display_width(w) for w in wheres] + [4]) + 2
+    what_col = 2 + _PANEL_KIND_W + where_w
     row_threads: List[Optional[str]] = []
-
-    def marks_of(items: List[dict]) -> List[str]:
-        out = []
-        qs = [f for f in items if f.get("kind") == "question"]
-        if qs:
-            since = qs[0].get("since")
-            mins = (now - since) // 60 if isinstance(since, (int, float)) and not isinstance(since, bool) else 0
-            out.append(f"❓ {_plain(qs[0].get('prompt'))} · {wait_age(mins)}"
-                       + (f" 외 {len(qs) - 1}" if len(qs) > 1 else ""))
-        for f in items:
-            if f.get("kind") == "doc":
-                n = f.get("open") or 0
-                out.append(f"📄 {_plain(f.get('name'))}" + (f" · 정할 것 {n}" if n else ""))
-        for f in items:
-            if f.get("kind") == "merge":
-                out.append(f"🔀 {_plain(f.get('ref'))} {_plain(f.get('title'))}")
-        for f in items:
-            if f.get("kind") == "blocked":
-                out.append(f"❗ 승인 창 · {wait_age(f.get('minutes', 0))}")
-        return out
-
-    def add_row(first: str, marks: List[str], thread: Optional[str]) -> None:
-        row_threads.append(thread)
-        if marks and display_width(first + "  " + marks[0]) <= width:
-            first, marks = first + "  " + marks[0], marks[1:]
-        first = _fit(first, width)
-        if thread and url:
-            first = f"\x1b]8;;{url}#thread={_plain(thread)}\x1b\\{first}\x1b]8;;\x1b\\"
-        finn_part.append(first)
-        finn_part.extend(_fit("     " + m, width) for m in marks)
-
-    def group(name: str) -> None:
-        mine = [f for f in finn if f.get("project") == name]
-        body: List[Tuple[str, List[str], Optional[str]]] = []
-        seen = set()
-        for t in tracks:
-            track = str(t.get("track") or t.get("name") or "")
-            if t.get("project") != name or track in seen:
-                continue
-            seen.add(track)
-            short = _plain(_short_track(track, prefixes))
-            tid = t.get("thread")
-            topic = name_of.get(tid, "") if tid else ""
-            if topic.startswith(f"{short} · "):
-                topic = topic[len(short) + 3:]
-            marks = marks_of([f for f in finn if f.get("track") == track])
-            if not marks:
-                step = _plain(t.get("step"))
-                blocked = t.get("blocked") if isinstance(t.get("blocked"), list) else []
-                marks = [f"⏳ {step}" + (f" · {_plain(blocked[0])}" if blocked else "") if step else "⏳ 설계 중"]
-            body.append((f"{short} {topic}".rstrip(), marks, tid))
-        loose = sorted((t for t in threads if t.get("project") == name and t.get("track") is None
-                        and any(f.get("thread") == t.get("id") for f in finn)),
-                       key=lambda t: t.get("last_at") or 0)
-        for t in loose:
-            body.append((name_of.get(t.get("id"), ""), marks_of([f for f in finn if f.get("thread") == t.get("id")]),
-                         t.get("id")))
-        left = f"─ {_plain(name)} "
-        if body:
-            count = {k: sum(1 for f in mine if f.get("kind") == k) for k in ("question", "doc", "merge")}
-            tail = f" ❓{count['question']} 📄{count['doc']} 🔀{count['merge']} ─"
+    for f, where in zip(items, wheres):
+        kind = f.get("kind")
+        word = _PANEL_KIND.get(kind, (4, "?"))[1]
+        if kind == "question":
+            detail = _plain(f.get("prompt"))
+        elif kind == "doc":
+            n = f.get("open") or 0
+            detail = _plain(f.get("name")) + (f" · 정할 것 {n}" if n else "")
+        elif kind == "merge":
+            detail = f"{_plain(f.get('ref'))} {_plain(f.get('title'))}"
         else:
-            tail = " 없음 ────"
-        fill = max(1, width - display_width(left) - display_width(tail))
-        finn_part.append(_fit(left + "─" * fill + tail, width))
-        for text, marks, tid in body:
-            add_row(f" [{len(row_threads) + 1}] {text}", marks, tid)
+            detail = "트랙 칸에 확인 창이 떠 있다"
+        thread = f.get("thread") if isinstance(f.get("thread"), str) and f.get("thread") else None
+        what = name_of.get(thread, "") if thread else ""
+        if what.startswith(f"{where} · "):
+            what = what[len(where) + 3:]
+        second = True
+        if not what:
+            what, second = detail, False
+        if kind == "question" and _num(f.get("since")):
+            wait = wait_age((now - f["since"]) // 60)
+        elif kind == "blocked":
+            wait = wait_age(f.get("minutes", 0))
+        else:
+            wait = ""
+        key = ""
+        if thread and len(row_threads) < 9:
+            row_threads.append(thread)
+            key = str(len(row_threads))
+        tail_w = display_width(wait) + 1 + max(1, len(key))
+        lead = "  " + _pad(word, _PANEL_KIND_W) + _pad(where, where_w)
+        what = _fit(what, max(1, width - display_width(lead) - tail_w - 1))
+        fill = width - display_width(lead) - display_width(what) - tail_w
+        plain = lead + what + " " * max(1, fill) + wait + " " + (key or " ")
+        if display_width(plain) > width:  # 칸이 아주 좁을 때
+            styled = _fit(plain, width)
+        else:
+            mark = _sgr(31, word) if kind == "blocked" else _sgr(1, word)
+            styled = ("  " + mark + plain[2 + len(word):len(plain) - len(wait) - 1 - max(1, len(key))]
+                      + _sgr(2, wait) + " " + (_sgr(2, key) if key else " "))
+        if thread and url:
+            styled = f"\x1b]8;;{url}#thread={_plain(thread)}\x1b\\{styled}\x1b]8;;\x1b\\"
+        lines.append(styled)
+        if second and detail:
+            lines.append(" " * what_col + _sgr(2, _fit(detail, max(1, width - what_col))))
+    if not items:
+        n = len({str(t.get("track") or t.get("name") or "") for t in tracks})
+        lines.append(_sgr(2, _fit(f"  없음 · 트랙 {n}개는 쓰는 중(위 상태판)" if n else "  없음", width)))
 
-    for name in model.get("projects") or []:
-        group(str(name))
-    if any(f.get("project") == "지휘" for f in finn):
-        group("지휘")
+    # 3. 최근 일(최신 먼저)
     done = model.get("done_today") or {}
-    finn_part.append(f"오늘 끝난 결정 {done.get('decisions', 0)} · 머지 {done.get('merges', 0)}")
-    finn_part.append("숫자 키 = 그 트랙 스레드를 브라우저로 열기")
-
-    def q(v) -> str:
-        return "?" if v is None else _plain(v)
-
-    gh = model.get("gh") or {}
-    head = "볼트와 릴리스"
-    if gh.get("ok") is False:
-        head += f"  gh 실패(마지막 {_hhmm(gh.get('last_ok'))})"
-    harness = model.get("harness") or {}
-    behind = (model.get("dotfiles") or {}).get("behind")
-    vault_part = ["", head, f"볼트 push 안 한 커밋 {q((model.get('vault') or {}).get('ahead'))}",
-                  f"하네스 릴리스 대기 PR {q(harness.get('unreleased'))} · 설치본 {q(harness.get('installed'))}"]
-    if isinstance(behind, int) and not isinstance(behind, bool) and behind > 0:
-        vault_part.append(f"dotfiles sync 필요 · 새 커밋 {behind}")
-
-    recent_part = ["", "최근 일"]
+    lines += ["", _styled_head("최근 일", f"오늘 끝난 결정 {done.get('decisions', 0)} · 머지 {done.get('merges', 0)}",
+                               width)]
     today = datetime.fromtimestamp(now).date()
-    for r in model.get("recent") or []:
+    for r in reversed(model.get("recent") or []):
         rat = r.get("at") if isinstance(r, dict) else None
-        if not isinstance(rat, (int, float)) or isinstance(rat, bool):
+        if not _num(rat):
             continue
         d = datetime.fromtimestamp(rat)
         stamp = d.strftime("%H:%M") if d.date() == today else d.strftime("%m-%d %H:%M")
-        recent_part.append(f" {stamp} {_plain(r.get('text'))}")
+        parts = _plain(r.get("text")).split(" ", 1)
+        plain = _fit("  " + stamp + "  " + _pad(parts[0], 6) + (parts[1] if len(parts) > 1 else ""), width)
+        if plain.startswith("  " + stamp):
+            plain = "  " + _sgr(2, stamp) + plain[2 + len(stamp):]
+        lines.append(plain)
 
-    lines = finn_part + [_fit(l, width) for l in vault_part + recent_part]
-    lines = [l if l.startswith("\x1b]8;;") else _fit(l, width) for l in lines]
-    return lines[:max(0, rows)], row_threads
+    # 4. 볼트와 릴리스(0인 줄은 뺀다)
+    def q(v) -> str:
+        return "?" if v is None else _plain(v)
+
+    ahead = (model.get("vault") or {}).get("ahead")
+    harness = model.get("harness") or {}
+    behind = (model.get("dotfiles") or {}).get("behind")
+    vault: List[str] = []
+    if ahead != 0:
+        vault.append(f"볼트 push 안 한 커밋 {q(ahead)}")
+    if harness.get("unreleased") != 0:
+        vault.append(f"하네스 릴리스 대기 PR {q(harness.get('unreleased'))} · 설치본 {q(harness.get('installed'))}")
+    if isinstance(behind, int) and not isinstance(behind, bool) and behind > 0:
+        vault.append(f"dotfiles sync 필요 · 새 커밋 {behind}")
+    gh = model.get("gh") or {}
+    if vault or gh.get("ok") is False:
+        extra = f"  gh 실패(마지막 {_hhmm(gh.get('last_ok'))})" if gh.get("ok") is False else ""
+        lines += ["", _styled_head("볼트와 릴리스", "", width, extra)]
+        lines += [_fit("  " + v, width) for v in vault]
+
+    # 5. 높이: 숫자 키가 있으면 맨 아래 줄은 안내
+    rows = max(0, rows)
+    if not row_threads:
+        return lines[:rows], row_threads
+    if rows == 0:
+        return [], row_threads
+    body = lines[:rows - 1]
+    body += [""] * (rows - 1 - len(body))
+    return body + [_sgr(2, _fit(_PANEL_KEYS_HINT, width))], row_threads
 
 
 # ---- 상태판 판정 규칙 (입출력 없음) ----
