@@ -71,6 +71,16 @@
           }
         ],
         "matcher": "Skill"
+      },
+      {
+        "hooks": [
+          {
+            "command": "f='__HOME__/Library/Mobile Documents/iCloud~md~obsidian/Documents/wiki/tools/learn-guard.py'; [ -f \"$f\" ] || exit 0; exec python3 \"$f\"",
+            "timeout": 5,
+            "type": "command"
+          }
+        ],
+        "matcher": "Bash"
       }
     ],
     "SessionStart": [
