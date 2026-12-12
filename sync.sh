@@ -188,10 +188,10 @@ if [ $FIRST -eq 0 ]; then
   cp -R "$A/skills" "$REPO/agents/skills"
   [ -f "$A/.skill-lock.json" ] && cp "$A/.skill-lock.json" "$REPO/agents/skill-lock.json"
   find "$REPO" -name .DS_Store -not -path "*/.git/*" -delete
-
-  # 비밀값·회사 식별자 검사 (실제 키 모양만)
-  pat='sk-ant-|ghp_|github_pat_|gho_|AKIA[0-9A-Z]{16}|xox[abp]-|PRIVATE KEY|sellermill|viewus\.co\.kr'
-  if hits="$(grep -rEn "$pat" "$REPO" --exclude-dir=.git --exclude-dir=.pending --exclude=sync.sh --exclude=README.md)"; then
+  # 비밀값·회사 식별자 검사 (실제 키 모양만). 회사 식별자는 공개 레포라 여기 적지 않고, 레포 밖 목록(한 줄에 정규식 하나 · 빈 줄 없이)이 있을 때만 더한다
+  co="$HOME/.config/claude-dotfiles/company-patterns"; [ -f "$co" ] || { echo "ℹ️  $co 가 없어 회사 식별자 검사만 건너뜁니다"; co=/dev/null; }
+  pat='sk-ant-|ghp_|github_pat_|gho_|AKIA[0-9A-Z]{16}|xox[abp]-|PRIVATE KEY'
+  if hits="$(grep -rEn -e "$pat" -f "$co" "$REPO" --exclude-dir=.git --exclude-dir=.pending --exclude=sync.sh --exclude=README.md)"; then
     echo "$hits" | cut -c1-200
     die "비밀값 또는 회사 식별자로 보이는 문자열이 있습니다. 위 파일을 확인한 뒤 다시 실행하세요"
   fi

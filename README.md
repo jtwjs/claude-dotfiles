@@ -88,7 +88,7 @@ herdr · Ghostty 설정과 `seat.py`는 레포가 정본이라 레포에서 고�
 
 ## 원칙·안전장치
 
-- 비밀값(API 키·토큰 모양)이나 회사 식별자가 보이면 `sync.sh`가 멈춘다.
+- 비밀값(API 키·토큰 모양)이나 회사 식별자가 보이면 `sync.sh`가 멈춘다. 회사 식별자 목록은 공개 레포에 두지 않고 `~/.config/claude-dotfiles/company-patterns`(한 줄에 정규식 하나)에 둔다. 이 파일이 없으면 회사 식별자 검사만 건너뛴다.
 - `.gitignore` 허용 목록에 있는 것만 올라간다.
 - 훅·권한·플러그인·상태줄·MCP가 바뀌면 diff를 보여 주고 [y/N] 확인 뒤에만 적용한다.
 - 적용 전 원래 파일을 `~/.claude/backups/dotfiles-날짜/`에 백업한다.
