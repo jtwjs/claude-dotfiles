@@ -1,6 +1,6 @@
 """`sync.sh` export 단계의 비밀값·회사 식별자 검사.
 
-`sync.sh`를 돌리지 않는다(실제 홈을 다룬다). `# >>> secret-scan` 줄부터 export 블록 끝 `fi` 전까지 떼어
+`sync.sh`를 돌리지 않는다(실제 홈을 다룬다). `# >>> secret-scan` 줄부터 `# <<< secret-scan` 줄까지 떼어
 가짜 HOME(회사 식별자 목록) · 가짜 REPO로 bash에서 돈다(sync.sh와 같은 `set -euo pipefail`).
 회사 식별자 실제 글자는 공개 레포에 두지 않는다. 시험 패턴은 가짜 값이다.
 """
@@ -23,15 +23,15 @@ FAKE_TOKEN = "_".join(["ghp", "FAKEFAKE"])
 SKIP_NOTE = "회사 식별자 검사만 건너뜁니다"
 HIT_DIE = "비밀값 또는 회사 식별자로 보이는 문자열이 있습니다"
 GREP_DIE = "검사 grep이 실패했습니다"
-SHAPE_DIE = "비었거나 빈 줄 · CR(윈도 줄바꿈)이 있습니다"
+SHAPE_DIE = "비었거나 빈 줄 · 줄 앞뒤 공백 · CR · BOM이 있습니다"
 
 
 def scan_block() -> str:
     text = SYNC.read_text(encoding="utf-8")
-    m = re.search(r"^  # >>> secret-scan.*?(?=^fi$)", text, re.S | re.M)
+    m = re.search(r"^  # >>> secret-scan.*?# <<< secret-scan$", text, re.S | re.M)
     if not m:
-        raise AssertionError("sync.sh에 `  # >>> secret-scan` 줄과 그 뒤 export 블록 끝 `fi`가 없다")
-    return m.group(0)
+        raise AssertionError("sync.sh에 `  # >>> secret-scan` · `# <<< secret-scan` 표시가 없다")
+    return m.group(0) + "\n"
 
 
 class 검사_블록만_떼어_돌리기(unittest.TestCase):
@@ -95,6 +95,13 @@ class 검사_블록만_떼어_돌리기(unittest.TestCase):
         self.assertIn("co.txt:1:", r.stdout)
         self.assertNotIn(SKIP_NOTE, r.stdout)
 
+    def test_목록이_있어도_비밀값은_걸려_멈춘다(self):
+        self.write_list(FAKE_LIST.encode())
+        self.put("secret.txt", f"token={FAKE_TOKEN}\n")
+        r = self.run_block()
+        self.assert_died(r, HIT_DIE)
+        self.assertIn("secret.txt:1:", r.stdout)
+
     def test_목록이_있고_깨끗한_레포는_안내_없이_통과한다(self):
         self.write_list(FAKE_LIST.encode())
         r = self.run_block()
@@ -136,6 +143,26 @@ class 검사_블록만_떼어_돌리기(unittest.TestCase):
         self.write_list(b"fakecorpx\r\n")
         self.put("co.txt", "note: fakecorpx\n")
         self.assert_died(self.run_block(), SHAPE_DIE)
+
+    def test_목록_줄_끝에_공백이_있으면_멈춘다(self):
+        self.write_list(b"fakecorpx \n")
+        self.put("co.txt", "note: fakecorpx\n")
+        self.assert_died(self.run_block(), SHAPE_DIE)
+
+    def test_목록_줄_앞에_탭이_있으면_멈춘다(self):
+        self.write_list(b"\tfakecorpx\n")
+        self.put("co.txt", "note: fakecorpx\n")
+        self.assert_died(self.run_block(), SHAPE_DIE)
+
+    def test_목록_첫_줄에_BOM이_있으면_멈춘다(self):
+        self.write_list(b"\xef\xbb\xbffakecorpx\n")
+        self.put("co.txt", "note: fakecorpx\n")
+        self.assert_died(self.run_block(), SHAPE_DIE)
+
+    def test_끝_줄바꿈이_없는_정상_목록은_모양_검사를_지나_걸린다(self):
+        self.write_list(b"fakecorpx")
+        self.put("co.txt", "note: fakecorpx\n")
+        self.assert_died(self.run_block(), HIT_DIE)
 
     # grep 오류(rc=2)를 「걸린 것 없음」으로 읽지 않는다
     def test_목록_정규식이_틀리면_비밀값이_있어도_통과하지_않고_멈춘다(self):
