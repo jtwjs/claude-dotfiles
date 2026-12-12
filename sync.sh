@@ -188,13 +188,13 @@ if [ $FIRST -eq 0 ]; then
   cp -R "$A/skills" "$REPO/agents/skills"
   [ -f "$A/.skill-lock.json" ] && cp "$A/.skill-lock.json" "$REPO/agents/skill-lock.json"
   find "$REPO" -name .DS_Store -not -path "*/.git/*" -delete
-
-  # 비밀값·회사 식별자 검사 (실제 키 모양만)
-  pat='sk-ant-|ghp_|github_pat_|gho_|AKIA[0-9A-Z]{16}|xox[abp]-|PRIVATE KEY|REDACTED_COMPANY_1|REDACTED_COMPANY_2'
-  if hits="$(grep -rEn "$pat" "$REPO" --exclude-dir=.git --exclude-dir=.pending --exclude=sync.sh --exclude=README.md)"; then
-    echo "$hits" | cut -c1-200
-    die "비밀값 또는 회사 식별자로 보이는 문자열이 있습니다. 위 파일을 확인한 뒤 다시 실행하세요"
-  fi
+  # >>> secret-scan: 비밀값·회사 식별자 검사(실제 키 모양만). 회사 식별자는 공개 레포라 여기 적지 않고 레포 밖 목록(한 줄에 정규식 하나)에서 읽는다. herdr/seat/test_sync_scan.py가 이 줄부터 <<< 표시까지 떼어 돈다
+  pat='sk-ant-|ghp_|github_pat_|gho_|AKIA[0-9A-Z]{16}|xox[abp]-|PRIVATE KEY'
+  co="$HOME/.config/claude-dotfiles/company-patterns"; [ -f "$co" ] || { echo "ℹ️  $co 가 없어 회사 식별자 검사만 건너뜁니다"; co=/dev/null; }
+  [ "$co" = /dev/null ] || { [ -s "$co" ] && ! grep -qE $'^$|^[[:space:]]|[[:space:]]$|\r|\xef\xbb\xbf' "$co"; } || die "$co 가 비었거나 빈 줄 · 줄 앞뒤 공백 · CR · BOM이 있습니다(보이지 않는 글자는 그 패턴을 조용히 끕니다). 한 줄에 정규식 하나로 고치세요"
+  rc=0; hits="$(grep -rEn -e "$pat" -f "$co" "$REPO" --exclude-dir=.git --exclude-dir=.pending --exclude=sync.sh --exclude=README.md)" || rc=$?
+  [ "$rc" -le 1 ] || die "검사 grep이 실패했습니다(rc=$rc). 위 grep 오류 줄의 파일을 확인하세요(목록 파일이면 정규식 · 읽기 권한)"   # 오류(2)를 「걸린 것 없음」(1)으로 읽으면 비밀값 검사까지 꺼진다
+  [ "$rc" -eq 1 ] || { echo "$hits" | cut -c1-200; die "비밀값 또는 회사 식별자로 보이는 문자열이 있습니다. 위 파일을 확인한 뒤 다시 실행하세요"; }   # <<< secret-scan
 fi
 
 # ── 3. 변경 검사 ─────────────────────────────────────────────

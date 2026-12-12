@@ -61,6 +61,7 @@ cd ~/orca/claude-dotfiles && ./sync.sh --first
 ```
 1. Claude Code 설치 → claude 로그인(구독 계정. launchd의 claude -p 도 이 로그인으로 돈다)
 2. 위 빠른 시작 → ./sync.sh --first
+   회사 식별자 목록 ~/.config/claude-dotfiles/company-patterns 를 만든다(없으면 sync.sh가 회사 식별자 검사를 건너뛴다)
    herdr를 쓰면 → herdr integration install claude (settings 의 SessionStart 훅이 부르는 스크립트를 깐다)
 3. gh auth login(개인 jtwjs + 새 회사 계정) → claude-env-private clone → ./bootstrap.sh (새 회사는 portable 만 · 같은 회사 기기 교체는 --company <이름>)
 4. claude.ai 커넥터 다시 연결: Slack · Atlassian · GitBook · Claude Docs · Chrome 확장
@@ -88,7 +89,7 @@ herdr · Ghostty 설정과 `seat.py`는 레포가 정본이라 레포에서 고�
 
 ## 원칙·안전장치
 
-- 비밀값(API 키·토큰 모양)이나 회사 식별자가 보이면 `sync.sh`가 멈춘다.
+- 비밀값(API 키·토큰 모양)이나 회사 식별자가 보이면 `sync.sh`가 멈춘다. 회사 식별자 목록은 공개 레포에 두지 않고 `~/.config/claude-dotfiles/company-patterns`(한 줄에 정규식 하나, 빈 줄 · 주석 줄 · 줄 앞뒤 공백 · CRLF · BOM 없이)에 둔다. 파일이 비었거나 빈 줄 · 줄 앞뒤 공백 · CR · BOM이 있으면 멈추고, 파일을 읽을 수 없거나 정규식 문법이 틀리면(대부분의 문법 오류) grep 오류로 멈춘다. 이 파일이 없으면 회사 식별자 검사만 건너뛴다.
 - `.gitignore` 허용 목록에 있는 것만 올라간다.
 - 훅·권한·플러그인·상태줄·MCP가 바뀌면 diff를 보여 주고 [y/N] 확인 뒤에만 적용한다.
 - 적용 전 원래 파일을 `~/.claude/backups/dotfiles-날짜/`에 백업한다.
