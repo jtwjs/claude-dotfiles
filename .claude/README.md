@@ -5,7 +5,7 @@
 | 상황 | 부를 것 |
 |---|---|
 | 과제가 막연하다 / PRD가 없다 | `sdd` ① 계획 DESIGN이 인터뷰로 세 장을 만든다(절차는 플러그인의 `skills/sdd/references/design.md`) |
-| 이유·근거만 확인한다(결정 전 · 슬랙 답 · 기획 검토) | `why` — 파일 없이 WHY 트리·근거 판정표만 |
+| 이유·근거만 확인한다(결정 전 · 슬랙 답 · 기획 검토) | 사람이 `/why` — 파일 없이 WHY 트리·근거 판정표만 |
 | 설계는 끝났고 구현 계획을 세운다 | `sdd` ① 계획 PLAN — 세 장이 있으면 바로 PLAN으로 간다(단계 스킬 `sdd-plan`은 `sdd`가 경로로 읽는다. 사람은 `/sdd-plan`) |
 | step 계획에 빈칸이 많다 | `sdd` PLAN에서 `sdd-plan` §2가 그 자리에서 캐묻는다(DESIGN으로 되돌아가지 않음) |
 | 화면이 있는 기능(시안·디자인) | `sdd` 디자인 트랙 — `sdd`가 `design-brief`(DESIGN, 브리프→시안) → `design-critique`(시안 평가) → `design-reconcile`(REVIEW, 구현 화면 대조)를 경로로 읽는다 |
