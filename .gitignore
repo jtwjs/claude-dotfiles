@@ -12,6 +12,7 @@
 !/phases/
 !/herdr/
 !/ghostty/
+!/zsh/
 .DS_Store
 *.bak
 .pending/
