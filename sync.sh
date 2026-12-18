@@ -91,26 +91,20 @@ home_re = re.compile(re.escape(home) + r"(?=/|$)")
 to_ph = lambda o: walk(o, lambda s: home_re.sub("__HOME__", s))
 from_ph = lambda o: walk(o, lambda s: s.replace("__HOME__", home))
 
-def is_orca(h):
-    c = h.get("command", "")
-    return "ORCA_AGENT_HOOK" in c or ".orca/agent-hooks" in c   # PostCompact 훅은 앞 문자열이 없어 경로로도 거른다
-
-def split_hooks(hooks):
-    """hooks 를 (Orca 제외분, Orca 분) 으로 나눈다. 빈 묶음·이벤트는 지운다"""
-    mine, orca = {}, {}
+def prune_hooks(hooks):
+    """빈 묶음·이벤트를 지운 hooks 를 돌려준다"""
+    out = {}
     for ev, groups in (hooks or {}).items():
         for g in groups:
-            for bucket, keep in ((mine, lambda h: not is_orca(h)), (orca, is_orca)):
-                hs = [h for h in g.get("hooks", []) if keep(h)]
-                if hs:
-                    bucket.setdefault(ev, []).append({**g, "hooks": hs})
-    return mine, orca
+            if g.get("hooks"):
+                out.setdefault(ev, []).append(g)
+    return out
 
 if mode == "export":
     s = load(os.path.join(C, "settings.json"), {})
     out = {k: s[k] for k in KEEP if k in s}
     if "hooks" in out:
-        out["hooks"], _ = split_hooks(out["hooks"])
+        out["hooks"] = prune_hooks(out["hooks"])
     dump(os.path.join(repo, "claude/settings.json"), to_ph(out))
     if os.path.exists(CCS):
         dump(os.path.join(repo, "ccstatusline/settings.json"), to_ph(load(CCS)))
@@ -124,7 +118,7 @@ elif mode == "import":
     os.makedirs(pend, exist_ok=True)
     r = from_ph(load(os.path.join(repo, "claude/settings.json"), {}))
     local = load(os.path.join(C, "settings.json"), {}) or {}
-    l_mine, l_orca = split_hooks(local.get("hooks"))
+    l_mine = prune_hooks(local.get("hooks"))
     changed = []
     for k in SENSITIVE:
         before = l_mine if k == "hooks" else local.get(k)
@@ -137,11 +131,6 @@ elif mode == "import":
     for k in KEEP:
         if k in r:
             new[k] = r[k]
-    hooks = dict(r.get("hooks", {}))
-    for ev, groups in l_orca.items():          # 이 맥의 Orca 훅은 그대로 붙여 둔다
-        hooks[ev] = hooks.get(ev, []) + groups
-    if hooks:
-        new["hooks"] = hooks
     with open(os.path.join(pend, "settings.json"), "w") as f:
         f.write(json.dumps(new, indent=2, ensure_ascii=False) + "\n")
 

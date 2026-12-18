@@ -31,8 +31,8 @@ brew install --cask ghostty         # ghostty/config.ghostty를 받는 터미널
 brew install --cask font-d2coding   # Ghostty 한글 글꼴(ghostty/config.ghostty)
 bun add -g ccstatusline@2.2.19
 curl -fsSL https://plannotator.ai/install.sh -o /tmp/pn-install.sh && bash /tmp/pn-install.sh --minimal --verify-attestation   # plannotator 바이너리만(훅·설정은 플러그인이 맡는다)
-git clone https://github.com/jtwjs/claude-dotfiles.git ~/orca/claude-dotfiles
-cd ~/orca/claude-dotfiles && ./sync.sh --first
+git clone https://github.com/jtwjs/claude-dotfiles.git ~/repos/claude-dotfiles
+cd ~/repos/claude-dotfiles && ./sync.sh --first
 ```
 
 ## 무엇이 들었나
@@ -52,7 +52,7 @@ cd ~/orca/claude-dotfiles && ./sync.sh --first
 | 지휘 자리 스크립트 `up` · `track` · `board` → `~/.config/herdr/seat/seat.py` | `herdr/seat/seat.py` |
 | herdr 연동 SessionStart 훅 줄(herdr가 Claude 세션을 칸에 잇는다). 훅이 부르는 `~/.claude/hooks/herdr-agent-state.sh`는 herdr가 관리하는 파일이라 옮기지 않고, 새 맥에서 `herdr integration install claude`로 깐다 | `claude/settings.json` |
 
-옮기지 않는 것: autoMode 규칙(회사 정보 포함), Orca 터미널 훅(Orca가 넣는다), aside-browser 스킬(Aside 앱 관리), 로그인·대화 기록·캐시, claude.ai 커넥터와 동기화 스킬(계정에 따라온다), 아래 키 3개.
+옮기지 않는 것: autoMode 규칙(회사 정보 포함), aside-browser 스킬(Aside 앱 관리), 로그인·대화 기록·캐시, claude.ai 커넥터와 동기화 스킬(계정에 따라온다), 아래 키 3개.
 
 자동화 잡·launchd·상태 파일·메모리·아티팩트 원본은 회사 식별자가 섞여서 비공개 레포 `jtwjs/claude-env-private`가 맡는다(`bootstrap.sh`).
 
