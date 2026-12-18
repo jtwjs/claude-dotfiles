@@ -206,6 +206,31 @@ class Given_seat가_떠_있을_때_track(SessionTest):
         self.assertEqual(len(self.s.panes()), before)
         self.assertEqual([t["label"] for t in self.s.tabs()], tabs, "탭도 만들지 않는다")
 
+    def test_구현이_있어도_n을_impl2로_주면_같은_트랙_탭에_둘째_구현_칸이_뜬다(self):
+        """sdd 나눔 모드 병렬 갈래: 하네스 ADR-038의 `-impl2` 이름(2026-12-18 재현)."""
+        self.assertEqual(self.track("a", "verify", "--", "-n", "a-verify").returncode, 0)
+        self.assertEqual(self.track("a", "impl", "--", "-n", "a-impl").returncode, 0)
+        tabs = self.labels()
+        r = self.track("a", "impl", "--", "-n", "a-impl2")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.labels(), tabs, "탭을 더 만들지 않는다")
+        self.assertEqual(len(self.s.panes_in("a")), 3)
+        first, second = self.s.agent("a-impl"), self.s.agent("a-impl2")
+        self.assertIsNotNone(first, "첫째 구현 칸은 그대로")
+        self.assertIsNotNone(second)
+        self.assertEqual(second["tab_id"], self.s.tab_id("a"))
+        start = next(l for l in self.s.ledger() if l.get("kind") == "start" and l.get("name") == "a-impl2")
+        self.assertEqual((start["track"], start["role"]), ("a", "impl"))
+
+    def test_n을_같은_구현_이름으로_다시_주면_칸을_만들지_않고_2다(self):
+        self.assertEqual(self.track("a", "verify").returncode, 0)
+        self.assertEqual(self.track("a", "impl", "--", "-n", "a-impl2").returncode, 0)
+        before = len(self.s.panes())
+        r = self.track("a", "impl", "--", "-n", "a-impl2")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("a-impl2 에이전트가 이미 있다", r.stderr)
+        self.assertEqual(len(self.s.panes()), before)
+
     def test_track은_신뢰_값_한_칸만_쓰고_백업을_남긴다(self):
         original = self.s.claude_json.read_text(encoding="utf-8")
         r = self.track("a", "verify")
