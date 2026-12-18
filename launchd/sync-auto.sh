@@ -11,8 +11,9 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 LOGDIR="$HOME/Library/Logs"
 LOG="$LOGDIR/claude-dotfiles-sync.log"
 LAST="$LOGDIR/claude-dotfiles-sync.last-fail"   # 마지막으로 알린 실패 글(같은 글이면 다시 알리지 않는다)
-# launchd의 PATH는 /usr/bin:/bin:/usr/sbin:/sbin 뿐이다. sync.sh가 찾는 도구(jq · bun · ccstatusline · claude)의 자리를 뒤에 더한다
-export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.bun/bin:$HOME/.local/bin"
+# launchd의 PATH는 /usr/bin:/bin:/usr/sbin:/sbin 뿐이다. sync.sh가 찾는 도구(jq · bun · ccstatusline · claude)의 자리를
+# 앞에 더한다. 손으로 돌릴 때와 같은 git · python3(Homebrew)가 잡히게 한다
+export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 log() { mkdir -p "$LOGDIR" && printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG"; }
 
@@ -39,6 +40,9 @@ git merge-base --is-ancestor origin/main HEAD 2>/dev/null && exit 0   # 원격�
 
 branch="$(git symbolic-ref --short -q HEAD || echo '(분리된 HEAD)')"
 [ "$branch" = "main" ] || fail "레포가 main이 아니라($branch) 받지 않았습니다: $REPO"
+# sync.sh export는 레포의 claude/ · agents/를 이 맥 것으로 덮는다. 커밋 안 된 수정이 있으면 말없이 사라지므로 받지 않는다
+dirty="$(git status --porcelain 2>&1)" || fail "git status 실패: $(printf '%s' "$dirty" | head -1)"
+[ -z "$dirty" ] || fail "레포 작업 트리에 커밋 안 된 변경이 있어 받지 않았습니다: $(printf '%s' "$dirty" | head -1)"
 
 log "원격 main이 앞서 받습니다: $(git rev-parse --short HEAD) → $(git rev-parse --short origin/main)"
 out="$("$REPO/sync.sh" --yes 2>&1)"; rc=$?
@@ -46,6 +50,10 @@ printf '%s\n' "$out" >> "$LOG"
 if [ "$rc" -eq 0 ]; then
   log "받기 끝"
   rm -f "$LAST"
+  exit 0
+fi
+if [ "$rc" -eq 75 ]; then   # 다른 sync.sh가 돌고 있다. 다음 주기에 다시 본다
+  log "건너뜀: 다른 sync.sh가 돌고 있습니다"
   exit 0
 fi
 

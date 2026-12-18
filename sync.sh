@@ -18,19 +18,23 @@ for arg in "$@"; do
 done
 
 # 같은 레포에서 둘이 겹쳐 돌면 export · .pending 을 서로 덮는다. 먼저 잡은 쪽만 돈다.
-# 잠금은 폴더(mkdir은 원자적) + 잡은 pid. pid가 죽었으면(강제 종료 · 재부팅) 넘겨받는다.
+# 잠금은 폴더(mkdir은 원자적) + 잡은 pid. 바쁘면 종료 75(성공 0과 구별해 자동 받기가 「받기 끝」으로 적지 않게).
+# 남은 잠금(SIGKILL · 전원 차단)은 넘겨받는다: pid가 sync.sh가 아니거나(죽음 · 재부팅 뒤 재사용) pid 없이 1분이 지났을 때.
+# 남은 잠금을 둘이 같은 순간 넘겨받으면 둘 다 돌 수 있다(드묾, 받아들임).
 LOCK="$REPO/.sync.lock"
 take_lock() { mkdir "$LOCK" 2>/dev/null && echo $$ > "$LOCK/pid"; }
+busy() { echo "ℹ️  다른 sync.sh가 돌고 있어 끝냅니다${1-}"; exit 75; }
 if ! take_lock; then
   holder="$(cat "$LOCK/pid" 2>/dev/null || true)"
-  if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
-    echo "ℹ️  다른 sync.sh가 돌고 있어 끝냅니다(pid $holder)"
-    exit 0
+  if [ -z "$holder" ]; then
+    [ -n "$(find "$LOCK" -maxdepth 0 -mmin +1 2>/dev/null)" ] || busy   # 막 잡혀 pid를 쓰기 전일 수 있다
+  elif ps -p "$holder" -o command= 2>/dev/null | grep -q 'sync\.sh'; then
+    busy "(pid $holder)"
   fi
   rm -rf "$LOCK"
-  take_lock || { echo "ℹ️  다른 sync.sh가 돌고 있어 끝냅니다"; exit 0; }
+  take_lock || busy
 fi
-trap 'rm -rf "$LOCK"' EXIT
+trap '[ "$(cat "$LOCK/pid" 2>/dev/null)" = "$$" ] && rm -rf "$LOCK"' EXIT   # 내 잠금만 푼다
 C="$HOME/.claude"
 A="$HOME/.agents"
 CCS="$HOME/.config/ccstatusline"
@@ -76,11 +80,10 @@ for t in git python3 jq bun ccstatusline claude; do
   command -v "$t" >/dev/null 2>&1 || missing+=("$t")
 done
 if [ ${#missing[@]} -gt 0 ]; then
-  echo "필요한 도구가 없습니다: ${missing[*]}"
   echo "  brew install jq oven-sh/bun/bun"
   echo "  bun add -g ccstatusline@2.2.19"
   echo "  Claude Code: https://code.claude.com/docs/en/setup"
-  exit 1
+  die "필요한 도구가 없습니다: ${missing[*]}"
 fi
 
 # settings.json 처리는 python 한 곳에서 한다. 모드: export | import

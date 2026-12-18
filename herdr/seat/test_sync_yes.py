@@ -155,10 +155,10 @@ class 확인_건너뛰기(가짜_맥):
         self.assertEqual(self.config_now(), "changed\n")
 
     def test_도구가_없으면_빠진_도구_이름을_멈춤_줄에_낸다(self):
-        (self.bin / "bun").unlink()
+        (self.bin / "ccstatusline").unlink()   # bun은 /opt/homebrew/bin에도 있어 쓰지 않는다
         r = self.run_sync(["--yes"])
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("✋ 필요한 도구가 없습니다: bun", r.stderr)
+        self.assertIn("✋ 필요한 도구가 없습니다: ccstatusline", r.stderr)
 
     def test_모르는_인자면_아무것도_하지_않고_멈춘다(self):
         r = self.run_sync(["--yse"])
