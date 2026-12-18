@@ -121,11 +121,11 @@
   "model": "opus",
   "modelSettings": {
     "claude-fable-5-2": {
-      "effortLevel": "high"
+      "effortLevel": "medium"
     },
     "claude-opus-5-5": {
       "autoCompactWindow": 400000,
-      "effortLevel": "medium"
+      "effortLevel": "high"
     },
     "claude-sonnet-5-5": {
       "autoCompactWindow": 200000,
@@ -164,7 +164,18 @@
       "Bash(grep *)",
       "Bash(cat __HOME__/.config/claude-briefing/*)"
     ],
-    "defaultMode": "auto",
+    "ask": [
+      "Bash(git push --force:*)",
+      "Bash(git push -f:*)",
+      "Bash(git push --force-with-lease:*)",
+      "Bash(rm -rf:*)",
+      "Bash(rm -fr:*)",
+      "Bash(gh repo delete:*)",
+      "Bash(gh repo edit:*)",
+      "Bash(terraform destroy:*)",
+      "Bash(dropdb:*)"
+    ],
+    "defaultMode": "bypassPermissions",
     "deny": [
       "mcp__claude-in-chrome__*"
     ]
