@@ -17,9 +17,6 @@ MY_SKILL_SKIP="synced aside-browser herdr"   # 계정 동기화 · Aside 앱 관
 # herdr · Ghostty 설정 · 지휘 자리 스크립트 · 셸 alias. 레포 → ~/.config 받기만 한다(레포가 정본, export하지 않는다).
 # ~/.config/herdr 에는 소켓 · 로그 · 세션 파일이 있어 폴더를 통째로 지우거나 덮지 않고 이 파일들만 쓴다.
 CONFIG_FILES="herdr/config.toml herdr/seat/seat.py ghostty/config.ghostty zsh/aliases.zsh"
-# ~/.zshrc 에 alias 파일을 부르는 줄이 없으면 받기 때 이 줄을 한 번만 끝에 더한다(있으면 건드리지 않는다)
-ZSHRC="$HOME/.zshrc"
-ALIAS_SRC='[ -f "$HOME/.config/zsh/aliases.zsh" ] && source "$HOME/.config/zsh/aliases.zsh"'
 
 die() { echo "✋ $*" >&2; exit 1; }
 
@@ -40,6 +37,15 @@ herdr_skill() {
   fi
 }
 # <<< herdr-skill
+
+# ~/.zshrc 에 alias 파일을 부르는 줄이 없으면 받기 때 이 줄을 한 번만 끝에 더한다(있으면 건드리지 않는다).
+# 테스트(herdr/seat/test_sync_zshrc.py)가 이 블록만 떼어 HOME=<임시>로 돈다.
+# >>> zshrc-alias
+ZSHRC="$HOME/.zshrc"
+ALIAS_SRC='[ -f "$HOME/.config/zsh/aliases.zsh" ] && source "$HOME/.config/zsh/aliases.zsh"'
+zshrc_has_alias() { grep -qsF ".config/zsh/aliases.zsh" "$ZSHRC"; }
+zshrc_add_alias() { zshrc_has_alias || printf '\n%s\n' "$ALIAS_SRC" >> "$ZSHRC"; }
+# <<< zshrc-alias
 
 # ── 1. 도구 확인 ─────────────────────────────────────────────
 missing=()
@@ -204,7 +210,7 @@ else
 fi
 
 # ── 5. import ───────────────────────────────────────────────
-for f in "$C/settings.json" "$CCS/settings.json" "$C/CLAUDE.md" $(for x in $CONFIG_FILES; do printf '%s ' "$HOME/.config/$x"; done); do
+for f in "$C/settings.json" "$CCS/settings.json" "$C/CLAUDE.md" "$ZSHRC" $(for x in $CONFIG_FILES; do printf '%s ' "$HOME/.config/$x"; done); do
   [ -L "$f" ] && die "$f 가 심볼릭 링크입니다. 이 스크립트는 복사 방식만 지원합니다"
 done
 
@@ -221,7 +227,7 @@ for f in $CONFIG_FILES; do
     echo "$f" >> "$P/changed"
   fi
 done
-if ! grep -qsF ".config/zsh/aliases.zsh" "$ZSHRC"; then
+if ! zshrc_has_alias; then
   echo "── ~/.zshrc 끝에 alias source 줄 추가 ──"
   echo "  $ALIAS_SRC"
   echo "zshrc" >> "$P/changed"
@@ -237,7 +243,7 @@ fi
 BK="$C/backups/dotfiles-$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$BK" && chmod 700 "$BK"
 for f in "$C/settings.json" "$CCS/settings.json" "$C/CLAUDE.md" $(for s in $STATUS_SCRIPTS; do printf '%s ' "$C/$s"; done) \
-         $(for x in $CONFIG_FILES; do printf '%s ' "$HOME/.config/$x"; done); do
+         "$ZSHRC" $(for x in $CONFIG_FILES; do printf '%s ' "$HOME/.config/$x"; done); do
   [ -f "$f" ] && cp "$f" "$BK/" || true
 done
 
@@ -255,7 +261,7 @@ for f in $CONFIG_FILES; do
   mkdir -p "$(dirname "$HOME/.config/$f")" && cp "$REPO/$f" "$HOME/.config/$f"
 done
 chmod +x "$HOME/.config/herdr/seat/seat.py"
-grep -qsF ".config/zsh/aliases.zsh" "$ZSHRC" || printf '\n%s\n' "$ALIAS_SRC" >> "$ZSHRC"
+zshrc_add_alias
 
 for d in "$REPO"/claude/skills/*/; do
   n="$(basename "$d")"
