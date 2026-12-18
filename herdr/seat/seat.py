@@ -1229,10 +1229,10 @@ def count_first_parent(commits, sha: Optional[str]) -> Optional[int]:
 
 
 def _name_role(name: str) -> Tuple[str, Optional[str]]:
-    """칸 이름 <트랙>-verify|impl → (트랙, 역할 글). 역할이 없으면 (이름, None)."""
-    for role, label in _ROLE_LABEL.items():
-        if name.endswith("-" + role):
-            return name[:-len(role) - 1], label
+    """칸 이름 <트랙>-verify|impl|impl<숫자> → (트랙, 역할 글). 역할이 없으면 (이름, None)."""
+    m = re.search(r"-(verify|impl)\d*$", name)
+    if m and (m.group(1) == "impl" or m.end(1) == len(name)):  # 숫자 꼬리는 구현만(둘째 구현 세션 -impl2)
+        return name[:m.start()], _ROLE_LABEL[m.group(1)]
     return name, None
 
 
@@ -1557,8 +1557,21 @@ def cmd_up(h: Herdr, a) -> int:
     return 0
 
 
+def _track_name(track: str, role: str, claude_args: List[str]) -> str:
+    """herdr 칸 이름. 구현은 claude 인자 -n이 <트랙>-impl<숫자>면 그 이름(같은 트랙 둘째 구현 세션), 아니면 <트랙>-<역할>."""
+    n = None
+    for i, x in enumerate(claude_args):
+        if x in ("-n", "--name") and i + 1 < len(claude_args):
+            n = claude_args[i + 1]
+        elif x.startswith("--name="):
+            n = x[len("--name="):]
+    if role == "impl" and n and re.fullmatch(re.escape(f"{track}-impl") + r"\d+", n):
+        return n
+    return f"{track}-{role}"
+
+
 def cmd_track(h: Herdr, a) -> int:
-    name = f"{a.track}-{a.role}"
+    name = _track_name(a.track, a.role, a.claude_args)
     cwd = os.path.realpath(a.cwd)
     ws = _seat_workspace(h)
     if ws is None:
@@ -2869,8 +2882,9 @@ def main(argv) -> int:
         if a.role not in ROLES:
             _warn(f"--role은 verify · impl 중 하나다: {a.role!r}")
             return 2
-        if not NAME_RE.fullmatch(f"{a.track}-{a.role}"):
-            _warn(f"이름 {a.track}-{a.role}이 [a-z][a-z0-9_-]{{0,31}}에 맞지 않는다")
+        name = _track_name(a.track, a.role, a.claude_args)
+        if not NAME_RE.fullmatch(name):
+            _warn(f"이름 {name}이 [a-z][a-z0-9_-]{{0,31}}에 맞지 않는다")
             return 2
     if os.environ.get("HERDR_ENV") != "1" and not a.session:
         _warn("herdr 칸 밖이다. 기본 세션을 건드리지 않으려고 --session 없이는 herdr를 부르지 않는다")
