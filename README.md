@@ -126,7 +126,7 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.claude-dotfiles.sy
 | `cr` | `claude --resume` | 지난 세션 목록에서 골라 이어서 연다 |
 | `cc` | `claude -c` | 이 폴더의 가장 최근 세션을 바로 이어서 연다 |
 | `sv` | `python3 ~/.config/herdr/seat/seat.py view` | herdr 지휘 자리 진행판을 한 번 본다 |
-| `sb` | `python3 ~/.config/herdr/seat/seat.py board --conductor conductor --timeout-min 15 --interval 2` | 지휘 세션용 진행판을 띄운다. 2초마다 갱신하고 15분 조용하면 알린다 |
+| `sb` | `python3 ~/.config/herdr/seat/seat.py board --conductor conductor --timeout-min 15 --interval 2` | 지휘 세션용 진행판을 띄운다. 2초마다 갱신하고 15분 조용하면 알린다. 맨 위 칸은 지휘 진행판 「지금 하는 묶음」의 전체 진행이다 |
 | `nu` | `nvm use` | 폴더의 `.nvmrc`에 적힌 Node 버전으로 바꾼다 |
 | `pf` | `pnpm --filter` | 모노레포에서 패키지 하나만 골라 pnpm 명령을 돌린다 |
 
