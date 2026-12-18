@@ -84,9 +84,37 @@ cd ~/repos/claude-dotfiles && ./sync.sh --first
 
 herdr · Ghostty 설정, `seat.py`, 셸 alias는 레포가 정본이라 레포에서 고치고 `./sync.sh`로 받는다(맥에서 고치면 다음 sync 때 diff로 묻는다). `claude/` · `agents/`와 방향이 반대다.
 
-`--first`는 내보내기를 건너뛰고 받기만 한다. 재시작 후 플러그인이 안 보이면 `/reload-plugins`, 설정 출처는 `/status`로 본다.
+`--first`는 내보내기를 건너뛰고 받기만 한다. `--yes`는 실행되는 설정 확인(y/N)을 묻지 않고 적용한다(자동 받기가 쓴다). 둘은 같이 쓸 수 있다. 같은 레포에서 `sync.sh`가 이미 돌고 있으면 둘째는 바로 끝난다(종료 75). 재시작 후 플러그인이 안 보이면 `/reload-plugins`, 설정 출처는 `/status`로 본다.
 
 모델 선택이나 슬래시 명령(effort · autocompact 등)으로 바꾼 값은 `settings.json`의 `modelSettings`에 직접 써질 수 있어(추정) 내가 고치지 않은 변경이 diff에 섞일 수 있다. 모르는 변경이 보이면 커밋 전에 확인한다.
+
+## 자동 받기
+
+dotfiles PR이 main에 머지되면 이 맥이 스스로 받는다. launchd `local.claude-dotfiles.sync`가 15분마다(그리고 로그인 때) `launchd/sync-auto.sh`를 부른다.
+
+```
+sync-auto.sh
+  git fetch origin main  (실패하면 기록만, 알리지 않는다: 오프라인일 때 알림이 쌓이지 않게)
+  원격 main이 이 맥보다 앞섰나?
+    아니오 → 아무것도 하지 않는다
+    예     → 레포가 main이고 커밋 안 된 변경이 없나? 아니면 알린다
+             ./sync.sh --yes  (확인 y/N만 건너뛴다. 비밀값 검사 · 내보내기 멈춤은 그대로)
+             실패(내보내기 멈춤 · pull 실패 · 비밀값 검사 등) → 맥 알림 + 기록
+```
+
+- 기록은 `~/Library/Logs/claude-dotfiles-sync.log`다. 같은 실패가 이어지면 알림은 한 번만 뜨고, 받기에 성공하면 다시 알린다.
+- 레포 작업 트리에 커밋 안 된 변경이 있으면 받지 않고 알린다. export가 그 수정을 덮어 지우기 때문이다.
+- 자동 받기는 커밋 · push를 하지 않는다. 「내보내기 멈춤」이나 「커밋 안 된 변경」 알림이 오면(내보내기 멈춤 뒤 다음 주기부터는 뒤의 글로 바뀐다) 레포의 변경을 확인해 손으로 commit · push한다. 그 뒤 다음 주기에 다시 받는다.
+- 손으로 `./sync.sh`를 돌리면 지금처럼 확인을 묻는다.
+
+켜기(레포 폴더에서 한 번):
+
+```bash
+sed "s|__REPO__|$PWD|" launchd/local.claude-dotfiles.sync.plist > ~/Library/LaunchAgents/local.claude-dotfiles.sync.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.claude-dotfiles.sync.plist
+```
+
+끄기: `launchctl bootout gui/$(id -u)/local.claude-dotfiles.sync` 뒤 plist 파일을 지운다. 이 launchd는 회사 식별자가 없어 이 레포에 둔다(다른 자동화 잡은 `claude-env-private`).
 
 ## 셸 alias
 
@@ -108,7 +136,7 @@ herdr · Ghostty 설정, `seat.py`, 셸 alias는 레포가 정본이라 레포�
 
 - 비밀값(API 키·토큰 모양)이나 회사 식별자가 보이면 `sync.sh`가 멈춘다. 회사 식별자 목록은 공개 레포에 두지 않고 `~/.config/claude-dotfiles/company-patterns`(한 줄에 정규식 하나, 빈 줄 · 주석 줄 · 줄 앞뒤 공백 · CRLF · BOM 없이)에 둔다. 파일이 비었거나 빈 줄 · 줄 앞뒤 공백 · CR · BOM이 있으면 멈추고, 파일을 읽을 수 없거나 정규식 문법이 틀리면(대부분의 문법 오류) grep 오류로 멈춘다. 이 파일이 없으면 회사 식별자 검사만 건너뛴다.
 - `.gitignore` 허용 목록에 있는 것만 올라간다.
-- 훅·권한·플러그인·상태줄·MCP가 바뀌면 diff를 보여 주고 [y/N] 확인 뒤에만 적용한다.
+- 훅·권한·플러그인·상태줄·MCP가 바뀌면 diff를 보여 주고 [y/N] 확인 뒤에만 적용한다. 자동 받기(`--yes`)만 이 확인을 건너뛴다. 머지된 PR의 실행 설정이 사람 눈 없이 깔리는 대가를 받아들였다(`docs/sync-auto-2026-12-18/ADR.md`).
 - 적용 전 원래 파일을 `~/.claude/backups/dotfiles-날짜/`에 백업한다.
 - 홈 경로는 `__HOME__`으로 저장해 사용자 이름이 다른 맥에서도 맞는다.
 

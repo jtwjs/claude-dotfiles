@@ -13,6 +13,7 @@
 !/herdr/
 !/ghostty/
 !/zsh/
+!/launchd/
 .DS_Store
 *.bak
 .pending/

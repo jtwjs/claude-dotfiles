@@ -2,12 +2,39 @@
 # Claude Code 사용자 환경 양방향 동기화.
 #   ./sync.sh          이 맥 → 레포(export) → 변경 없으면 pull → 레포 → 이 맥(import)
 #   ./sync.sh --first  새 맥 첫 설치. export 를 건너뛰고 받기만 한다
+#   ./sync.sh --yes    실행되는 설정 변경 확인(y/N)을 묻지 않고 적용한다. 자동 실행(launchd/sync-auto.sh)용
 # 레포에 넣는 범위·이유는 README.md 참고.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")" && pwd)"
 FIRST=0
-[ "${1-}" = "--first" ] && FIRST=1
+YES=0
+for arg in "$@"; do
+  case "$arg" in
+    --first) FIRST=1 ;;
+    --yes) YES=1 ;;
+    *) echo "✋ 모르는 인자: $arg (쓸 수 있는 것: --first · --yes)" >&2; exit 2 ;;
+  esac
+done
+
+# 같은 레포에서 둘이 겹쳐 돌면 export · .pending 을 서로 덮는다. 먼저 잡은 쪽만 돈다.
+# 잠금은 폴더(mkdir은 원자적) + 잡은 pid. 바쁘면 종료 75(성공 0과 구별해 자동 받기가 「받기 끝」으로 적지 않게).
+# 남은 잠금(SIGKILL · 전원 차단)은 넘겨받는다: pid가 sync.sh가 아니거나(죽음 · 재부팅 뒤 재사용) pid 없이 1분이 지났을 때.
+# 남은 잠금을 둘이 같은 순간 넘겨받으면 둘 다 돌 수 있다(드묾, 받아들임).
+LOCK="$REPO/.sync.lock"
+take_lock() { mkdir "$LOCK" 2>/dev/null && echo $$ > "$LOCK/pid"; }
+busy() { echo "ℹ️  다른 sync.sh가 돌고 있어 끝냅니다${1-}"; exit 75; }
+if ! take_lock; then
+  holder="$(cat "$LOCK/pid" 2>/dev/null || true)"
+  if [ -z "$holder" ]; then
+    [ -n "$(find "$LOCK" -maxdepth 0 -mmin +1 2>/dev/null)" ] || busy   # 막 잡혀 pid를 쓰기 전일 수 있다
+  elif ps -p "$holder" -o command= 2>/dev/null | grep -q 'sync\.sh'; then
+    busy "(pid $holder)"
+  fi
+  rm -rf "$LOCK"
+  take_lock || busy
+fi
+trap '[ "$(cat "$LOCK/pid" 2>/dev/null)" = "$$" ] && rm -rf "$LOCK"' EXIT   # 내 잠금만 푼다
 C="$HOME/.claude"
 A="$HOME/.agents"
 CCS="$HOME/.config/ccstatusline"
@@ -53,11 +80,10 @@ for t in git python3 jq bun ccstatusline claude; do
   command -v "$t" >/dev/null 2>&1 || missing+=("$t")
 done
 if [ ${#missing[@]} -gt 0 ]; then
-  echo "필요한 도구가 없습니다: ${missing[*]}"
   echo "  brew install jq oven-sh/bun/bun"
   echo "  bun add -g ccstatusline@2.2.19"
   echo "  Claude Code: https://code.claude.com/docs/en/setup"
-  exit 1
+  die "필요한 도구가 없습니다: ${missing[*]}"
 fi
 
 # settings.json 처리는 python 한 곳에서 한다. 모드: export | import
@@ -236,8 +262,12 @@ fi
 if [ -s "$P/changed" ]; then
   echo
   echo "위 항목(실행되는 설정)이 바뀝니다: $(tr '\n' ' ' < "$P/changed")"
-  read -r -p "적용할까요? [y/N] " ans < /dev/tty
-  [ "$ans" = "y" ] || { rm -rf "$P"; die "취소했습니다. 이 맥은 그대로입니다"; }
+  if [ $YES -eq 1 ]; then
+    echo "--yes: 확인 없이 적용합니다"
+  else
+    read -r -p "적용할까요? [y/N] " ans < /dev/tty
+    [ "$ans" = "y" ] || { rm -rf "$P"; die "취소했습니다. 이 맥은 그대로입니다"; }
+  fi
 fi
 
 BK="$C/backups/dotfiles-$(date +%Y%m%d-%H%M%S)"
