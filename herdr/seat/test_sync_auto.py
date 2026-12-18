@@ -136,6 +136,29 @@ class 원격이_앞설_때만_받는다(가짜_원격과_맥):
         self.assertEqual(len(self.notifications()), 1)
         self.assertIn("main", self.notifications()[0])
 
+    def test_레포에_커밋_안_된_수정이_있으면_받지_않고_알린다(self):
+        # sync.sh export가 레포의 커밋 안 된 수정을 덮어 말없이 지우는 것을 막는다(리뷰 🔴)
+        (self.repo / "sync.sh").write_text(FAKE_SYNC + "# 고치는 중\n")
+        self.push_remote_change()
+        r = self.run_auto()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(self.called(), [])
+        n = self.notifications()
+        self.assertEqual(len(n), 1, n)
+        self.assertIn("커밋 안 된", n[0])
+        self.assertIn("고치는 중", (self.repo / "sync.sh").read_text())
+
+    def test_무시되는_파일만_있으면_받는다(self):
+        (self.repo / ".pending").mkdir()
+        (self.repo / ".gitignore").write_text(".pending/\n")
+        self.git(self.repo, "add", ".gitignore")
+        self.git(self.repo, "commit", "-q", "-m", "ignore")
+        self.git(self.repo, "push", "-q", "origin", "main")
+        self.git(self.other, "pull", "-q")
+        self.push_remote_change()
+        self.assertEqual(self.run_auto().returncode, 0)
+        self.assertEqual(self.called(), ["--yes"])
+
     def test_원격에_닿지_못하면_알리지_않고_기록만_남긴다(self):
         shutil.rmtree(str(self.origin))
         r = self.run_auto()
@@ -177,6 +200,23 @@ class 실패하면_알린다(가짜_원격과_맥):
         self.fail_with(EXPORT_STOP)
         r = self.run_auto()
         self.assertEqual(r.returncode, 1)
+        self.assertEqual(len(self.notifications()), 1)
+
+    def test_다른_sync가_돌고_있으면_건너뜀으로_적고_받기_끝으로_적지_않는다(self):
+        self.push_remote_change()
+        self.sync_will("ℹ️  다른 sync.sh가 돌고 있어 끝냅니다(pid 1)", 75)
+        r = self.run_auto()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.notifications(), [])
+        self.assertIn("건너뜀", self.log())
+        self.assertNotIn("받기 끝", self.log())
+
+    def test_바쁨은_지난_실패_기억을_지우지_않는다(self):
+        self.fail_with(EXPORT_STOP)
+        self.sync_will("ℹ️  다른 sync.sh가 돌고 있어 끝냅니다", 75)
+        self.run_auto()
+        self.sync_will(EXPORT_STOP, 1)
+        self.run_auto()
         self.assertEqual(len(self.notifications()), 1)
 
     def test_성공한_뒤_다시_실패하면_다시_알린다(self):

@@ -26,6 +26,7 @@ ASK = "적용할까요?"
 CANCEL = "취소했습니다"
 DONE = "✅ 완료"
 BUSY = "다른 sync.sh가 돌고 있어"
+BUSY_RC = 75
 CONFIG_FILES = ["herdr/config.toml", "herdr/seat/seat.py", "ghostty/config.ghostty", "zsh/aliases.zsh"]
 STATUS_SCRIPTS = ["statusline-5hr-segment.sh", "statusline-skill-hints.sh", "statusline-sdd.py",
                   "statusline-session-name.sh"]
@@ -153,6 +154,12 @@ class 확인_건너뛰기(가짜_맥):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.config_now(), "changed\n")
 
+    def test_도구가_없으면_빠진_도구_이름을_멈춤_줄에_낸다(self):
+        (self.bin / "bun").unlink()
+        r = self.run_sync(["--yes"])
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("✋ 필요한 도구가 없습니다: bun", r.stderr)
+
     def test_모르는_인자면_아무것도_하지_않고_멈춘다(self):
         r = self.run_sync(["--yse"])
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
@@ -166,19 +173,52 @@ class 동시_실행_막기(가짜_맥):
         (lock / "pid").write_text(f"{pid}\n")
         return lock
 
-    def test_다른_sync가_돌고_있으면_둘째는_바로_끝나고_아무것도_바꾸지_않는다(self):
-        self.lock_with_pid(os.getpid())   # 살아 있는 프로세스
-        t0 = time.time()
-        r = self.run_sync(["--yes"])
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+    def live_sync_process(self) -> int:
+        """명령 줄에 sync.sh가 든 살아 있는 프로세스(잠금을 쥔 다른 sync.sh 흉내)."""
+        d = self.tmp / "other"
+        d.mkdir()
+        (d / "sync.sh").write_text("sleep 30\n")
+        p = subprocess.Popen([BASH, str(d / "sync.sh")])
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        return p.pid
+
+    def assert_busy(self, r: subprocess.CompletedProcess) -> None:
+        # 바쁨은 성공(0)과 다른 종료 코드 75로 낸다. 자동 받기가 「받기 끝」으로 적지 않게
+        self.assertEqual(r.returncode, BUSY_RC, r.stdout + r.stderr)
         self.assertIn(BUSY, r.stdout + r.stderr)
-        self.assertLess(time.time() - t0, 5)
         self.assertEqual(self.config_now(), "same\n")
         self.assertTrue((self.repo / ".sync.lock").is_dir())   # 남의 잠금을 지우지 않는다
+
+    def test_다른_sync가_돌고_있으면_둘째는_바로_끝나고_아무것도_바꾸지_않는다(self):
+        self.lock_with_pid(self.live_sync_process())
+        t0 = time.time()
+        r = self.run_sync(["--yes"])
+        self.assertLess(time.time() - t0, 5)
+        self.assert_busy(r)
 
     def test_잠금을_잡은_프로세스가_죽었으면_잠금을_넘겨받아_돈다(self):
         p = subprocess.run(["/bin/sh", "-c", "echo $$"], capture_output=True, text=True)
         self.lock_with_pid(int(p.stdout))   # 이미 끝난 프로세스
+        r = self.run_sync(["--yes"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.config_now(), "changed\n")
+
+    def test_잠금_pid를_sync가_아닌_프로세스가_다시_쓰고_있으면_넘겨받아_돈다(self):
+        self.lock_with_pid(os.getpid())   # 살아 있지만 sync.sh가 아니다(재부팅 뒤 pid 재사용 흉내)
+        r = self.run_sync(["--yes"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.config_now(), "changed\n")
+
+    def test_막_잡혀_pid가_아직_없는_잠금은_넘겨받지_않는다(self):
+        (self.repo / ".sync.lock").mkdir()
+        self.assert_busy(self.run_sync(["--yes"]))
+
+    def test_pid가_없는_채로_오래된_잠금은_넘겨받아_돈다(self):
+        lock = self.repo / ".sync.lock"
+        lock.mkdir()
+        old = time.time() - 600
+        os.utime(str(lock), (old, old))
         r = self.run_sync(["--yes"])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.config_now(), "changed\n")
@@ -204,10 +244,7 @@ class 동시_실행_막기(가짜_맥):
                 if r:
                     out += os.read(fd, 4096)
             self.assertIn(ASK.encode(), out)
-            r2 = self.run_sync(["--yes"])
-            self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
-            self.assertIn(BUSY, r2.stdout + r2.stderr)
-            self.assertEqual(self.config_now(), "same\n")
+            self.assert_busy(self.run_sync(["--yes"]))
         finally:
             os.write(fd, b"n\n")
             # 첫째의 남은 출력을 비워야 첫째가 쓰다가 막히지 않고 끝난다
