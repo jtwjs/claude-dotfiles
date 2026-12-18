@@ -59,7 +59,9 @@ def _unrelated(path: str) -> bool:
     if path.startswith(SEAT_DIR):
         name = path[len(SEAT_DIR):]
         # herdr가 안 쓰는 단위 테스트와 이 스크립트. DEPS에 든 테스트 파일은 pick_herdr가 먼저 걸렀다.
-        return "/" not in name and (name.startswith("test_") and name.endswith(".py") or name == "step_tests.py")
+        # 지금 없는 파일(지웠거나 옛 이름)은 import 그래프에서 보이지 않으니 애매로 둔다.
+        return "/" not in name and (HERE / name).is_file() and (
+            name.startswith("test_") and name.endswith(".py") or name == "step_tests.py")
     return path.split("/", 1)[0] in UNRELATED_TOP
 
 
@@ -76,17 +78,18 @@ def pick_herdr(changed) -> set:
     return picked
 
 
-def _git(*args):
-    r = subprocess.run(["git", *args], capture_output=True, text=True, cwd=str(HERE))
+def _git(*args, cwd=HERE):
+    r = subprocess.run(["git", *args], capture_output=True, text=True, cwd=str(cwd))
     return r.stdout if r.returncode == 0 else None
 
 
-def _changed_since_main():
-    base = _git("merge-base", "HEAD", "origin/main")
+def _changed_since_main(cwd=HERE):
+    base = _git("merge-base", "HEAD", "origin/main", cwd=cwd)
     if base is None:
         return None
-    diff = _git("diff", "--name-only", base.strip())
-    new = _git("ls-files", "--others", "--exclude-standard", "--full-name")
+    # --no-renames: 이름을 바꾸면 옛 이름도 받는다. ls-files는 cwd 아래만 보여 `:/`로 레포 전체를 준다.
+    diff = _git("diff", "--name-only", "--no-renames", base.strip(), cwd=cwd)
+    new = _git("ls-files", "--others", "--exclude-standard", "--full-name", ":/", cwd=cwd)
     if diff is None or new is None:
         return None
     return diff.split() + new.split()
