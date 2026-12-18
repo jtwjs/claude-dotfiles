@@ -50,6 +50,7 @@ cd ~/repos/claude-dotfiles && ./sync.sh --first
 | herdr 설정(자체 알림 · 소리 끔) → `~/.config/herdr/config.toml` | `herdr/config.toml` |
 | Ghostty 설정(글꼴) → `~/.config/ghostty/config.ghostty` | `ghostty/config.ghostty` |
 | 지휘 자리 스크립트 `up` · `track` · `board` → `~/.config/herdr/seat/seat.py` | `herdr/seat/seat.py` |
+| 셸 alias 7개 → `~/.config/zsh/aliases.zsh`. `~/.zshrc`에 부르는 줄이 없으면 받기 때 끝에 한 줄 더한다(아래 「셸 alias」) | `zsh/aliases.zsh` |
 | herdr 연동 SessionStart 훅 줄(herdr가 Claude 세션을 칸에 잇는다). 훅이 부르는 `~/.claude/hooks/herdr-agent-state.sh`는 herdr가 관리하는 파일이라 옮기지 않고, 새 맥에서 `herdr integration install claude`로 깐다 | `claude/settings.json` |
 
 옮기지 않는 것: autoMode 규칙(회사 정보 포함), aside-browser 스킬(Aside 앱 관리), 로그인·대화 기록·캐시, claude.ai 커넥터와 동기화 스킬(계정에 따라온다), 아래 키 3개.
@@ -81,11 +82,27 @@ cd ~/repos/claude-dotfiles && ./sync.sh --first
     아니오 → git pull → 이 맥에 적용 → Claude Code 재시작
 ```
 
-herdr · Ghostty 설정과 `seat.py`는 레포가 정본이라 레포에서 고치고 `./sync.sh`로 받는다(맥에서 고치면 다음 sync 때 diff로 묻는다). `claude/` · `agents/`와 방향이 반대다.
+herdr · Ghostty 설정, `seat.py`, 셸 alias는 레포가 정본이라 레포에서 고치고 `./sync.sh`로 받는다(맥에서 고치면 다음 sync 때 diff로 묻는다). `claude/` · `agents/`와 방향이 반대다.
 
 `--first`는 내보내기를 건너뛰고 받기만 한다. 재시작 후 플러그인이 안 보이면 `/reload-plugins`, 설정 출처는 `/status`로 본다.
 
 모델 선택이나 슬래시 명령(effort · autocompact 등)으로 바꾼 값은 `settings.json`의 `modelSettings`에 직접 써질 수 있어(추정) 내가 고치지 않은 변경이 diff에 섞일 수 있다. 모르는 변경이 보이면 커밋 전에 확인한다.
+
+## 셸 alias
+
+자주 치는 명령을 줄인다. git alias는 두지 않는다(oh-my-zsh git 플러그인이 준다). 고칠 때는 `zsh/aliases.zsh`를 고치고 `./sync.sh`로 받는다.
+
+| alias | 원래 명령 | 하는 일 |
+|---|---|---|
+| `c` | `claude` | Claude Code 새 세션을 연다 |
+| `cr` | `claude --resume` | 지난 세션 목록에서 골라 이어서 연다 |
+| `cc` | `claude -c` | 이 폴더의 가장 최근 세션을 바로 이어서 연다 |
+| `sv` | `python3 ~/.config/herdr/seat/seat.py view` | herdr 지휘 자리 진행판을 한 번 본다 |
+| `sb` | `python3 ~/.config/herdr/seat/seat.py board --conductor conductor --timeout-min 15 --interval 2` | 지휘 세션용 진행판을 띄운다. 2초마다 갱신하고 15분 조용하면 알린다 |
+| `nu` | `nvm use` | 폴더의 `.nvmrc`에 적힌 Node 버전으로 바꾼다 |
+| `pf` | `pnpm --filter` | 모노레포에서 패키지 하나만 골라 pnpm 명령을 돌린다 |
+
+`cc`는 대화형 셸에서 시스템 C 컴파일러 `cc`를 가린다. 스크립트 · Makefile은 alias를 읽지 않아 영향이 없다. 셸에서 컴파일러를 부를 때는 `command cc`로 친다.
 
 ## 원칙·안전장치
 
