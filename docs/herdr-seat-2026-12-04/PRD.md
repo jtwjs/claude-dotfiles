@@ -86,6 +86,7 @@ flowchart TD
 - herdr 설정 파일: 첫 실행 알림 설정 창 끔 · 자체 알림 끔 · 소리 끔 (← 6. 목표와 비목표)
 - Ghostty 설정 파일: 지금 글꼴 두 줄을 레포로 옮긴다 (← 6. 목표와 비목표)
 - `seat` 스크립트: `up` · `track` · `board` (← 6. 목표와 비목표)
+- 상태판 맨 위 전체 진행 칸: 지휘 자리 `docs/progress.md`의 「지금 하는 묶음」 표를 읽어 이름 · 막대 · 끝/전체와 칸 상태를 60칸 안에 그린다(2026-12-18 추가, 사용자 요청)
 - `sync.sh`가 새 폴더를 `~/.config/herdr/` · `~/.config/ghostty/`에 깐다(받기만). herdr 실행 중 파일은 건드리지 않는다 (← 6. 목표와 비목표)
 - `README.md` 범위 표에 세 줄 (← 6. 목표와 비목표)
 - `.claude/harness.json` verify에 새 파이썬 파싱 · `unittest`, `CLAUDE.md` 「검증」 절에 test 한 줄 (← 4. 고른 안과 버린 안)

@@ -504,6 +504,95 @@ def progress_bar(done: int, total: int, width: int = 5) -> str:
     return "▓" * filled + "░" * (width - filled)
 
 
+# ---- 지휘 진행판 「지금 하는 묶음」 표 읽기 (입출력 없음) ----
+
+_PROGRESS_HEAD_RE = re.compile(r"^## 지금 하는 묶음 — (.+)$")
+_PROGRESS_MARKS = ("✅", "🟡", "🧊", "⬜", "🔴")
+_PROGRESS_WIDTH = 60  # 지휘 칸에서 줄이 접히지 않는 가로 상한
+
+
+def _progress_mark(status: str) -> str:
+    s = status.strip()
+    return next((m for m in _PROGRESS_MARKS if s.startswith(m)), "❔")
+
+
+def _group_mark(marks: List[str]) -> str:
+    """하위 줄 상태들 → 묶은 칸 상태. 다 같으면 그것, 🔴가 있으면 🔴, 그 밖은 🟡."""
+    if len(set(marks)) == 1:
+        return marks[0]
+    return "🔴" if "🔴" in marks else "🟡"
+
+
+def parse_progress(text: str) -> Optional[dict]:
+    """진행판 글 → {"title", "done", "total", "cells": [{"label", "mark", "sub": [끝, 전체] | None}]}.
+    「## 지금 하는 묶음 — 이름 (설명)」 아래 첫 표를 읽는다. 순서 칸: 숫자는 한 칸, `2~7`은 칸 여럿,
+    `1a`는 숫자 1 칸의 하위, 그 밖(`D17`)은 보이되 전체 수에 넣지 않는다. 못 읽으면 None."""
+    lines = str(text or "").splitlines()
+    start = next((i for i, l in enumerate(lines) if _PROGRESS_HEAD_RE.match(l.strip())), None)
+    if start is None:
+        return None
+    title = _PROGRESS_HEAD_RE.match(lines[start].strip()).group(1).split(" (")[0].strip()
+    rows: List[List[str]] = []
+    for l in lines[start + 1:]:
+        s = l.strip()
+        if s.startswith("## "):
+            break
+        if s.startswith("|"):
+            rows.append([c.strip() for c in s.strip("|").split("|")])
+        elif rows:
+            break
+    if len(rows) < 3 or not rows[0] or rows[0][0] != "순서" or "상태" not in rows[0]:
+        return None
+    col = rows[0].index("상태")
+    cells: List[dict] = []
+    groups: Dict[str, dict] = {}
+    for r in rows[2:]:  # 머리 · 구분 줄 다음
+        order = r[0] if r else ""
+        mark = _progress_mark(r[col]) if col < len(r) else "❔"
+        rng = re.fullmatch(r"(\d+)~(\d+)", order)
+        sub = re.fullmatch(r"(\d+)([a-z])", order)
+        if rng and int(rng.group(1)) <= int(rng.group(2)):
+            cells += [{"label": str(n), "mark": mark, "sub": None, "count": True}
+                      for n in range(int(rng.group(1)), int(rng.group(2)) + 1)]
+        elif sub:
+            g = groups.get(sub.group(1))
+            if g is None:
+                g = groups[sub.group(1)] = {"label": sub.group(1), "marks": [], "count": True}
+                cells.append(g)
+            g["marks"].append(mark)
+        else:
+            cells.append({"label": order, "mark": mark, "sub": None, "count": bool(re.fullmatch(r"\d+", order))})
+    if not cells:
+        return None
+    for c in cells:
+        if "marks" in c:
+            marks = c.pop("marks")
+            c["mark"] = _group_mark(marks)
+            c["sub"] = [marks.count("✅"), len(marks)]
+    counted = [c for c in cells if c.pop("count")]
+    return {"title": title, "done": sum(1 for c in counted if c["mark"] == "✅"), "total": len(counted),
+            "cells": cells}
+
+
+def progress_lines(progress: Optional[dict], width: int) -> List[str]:
+    """parse_progress 결과 → 상태판 맨 위 줄들(이름 · 막대 · 끝/전체, 그 아래 칸 상태). 없으면 []."""
+    if not progress:
+        return []
+    width = min(width, _PROGRESS_WIDTH)
+    done, total = progress["done"], progress["total"]
+    tail = f" {progress_bar(done, total, 8)} {done}/{total}"
+    title = _plain(progress["title"])
+    title = _fit(title, max(1, width - display_width(tail)))
+    out = [_fit(title + tail, width)]
+    for c in progress["cells"]:
+        part = c["mark"] + _plain(c["label"]) + (f"({c['sub'][0]}/{c['sub'][1]})" if c.get("sub") else "")
+        if len(out) > 1 and display_width(out[-1] + " " + part) <= width:
+            out[-1] += " " + part
+        else:
+            out.append(_fit(part, width))
+    return out
+
+
 def pick_phase(entries) -> Optional[dict]:
     """(수정 시각, index.json 글) 목록 → 단계 칸이 보일 phase의 parse_phase 결과.
     안 끝난 것 중 수정 시각 최신, 없으면 전부 중 최신. 고를 것이 없으면 None."""
@@ -618,7 +707,8 @@ def render_board(model: dict, width: int) -> str:
         gap = width - display_width(first) - display_width(at)
         if gap >= 1:
             styled_first += " " * gap + _sgr(2, at)
-    out = [styled_first] + folded[1:] + [""]  # 색이 든 줄(맨글은 모두 width 안)
+    band = progress_lines(model.get("progress"), width)  # 맨 위 전체 진행 칸(진행판 없으면 빈 목록)
+    out = band + ([""] if band else []) + [styled_first] + folded[1:] + [""]  # 색이 든 줄(맨글은 모두 width 안)
 
     tracks = [t for t in model.get("tracks") or [] if isinstance(t, dict)]
     last_of = {str(t.get("track") or ""): i for i, t in enumerate(tracks)}  # 트랙 묶음의 마지막 줄 자리
@@ -2154,6 +2244,7 @@ class BoardLoop:
             "inbox": {"ok": inbox["ok"], "url": inbox["url"]},
             "cleanup": cleanup,
             "gh": {"ok": gh.get("ok", True), "last_ok": gh.get("last_ok")},
+            "progress": conductor_progress(conf),
         }
         self._write_model(model, warnings)
         return render_board(model, width)
@@ -2206,6 +2297,18 @@ def conductor_conf() -> Optional[dict]:
     return {"seat": real(seat_dir) if seat_dir else None,
             "repos": [real(r) for r in data["repos"] if isinstance(r, str) and r],
             "vault": real(vault) if isinstance(vault, str) and vault else None}
+
+
+def conductor_progress(conf: Optional[dict]) -> Optional[dict]:
+    """지휘 자리 docs/progress.md → parse_progress 결과. 없거나 못 읽으면 None(상태판은 칸만 숨긴다)."""
+    seat_dir = (conf or {}).get("seat")
+    if not seat_dir:
+        return None
+    try:
+        with open(os.path.join(seat_dir, "docs", "progress.md"), encoding="utf-8", errors="replace") as f:
+            return parse_progress(f.read())
+    except Exception:  # noqa: BLE001 — 진행판 하나 때문에 상태판 바퀴가 오류로 끝나지 않게
+        return None
 
 
 def _run(args: List[str], cwd: Optional[str] = None) -> Optional[str]:
