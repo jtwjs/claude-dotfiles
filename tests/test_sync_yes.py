@@ -27,7 +27,7 @@ CANCEL = "취소했습니다"
 DONE = "✅ 완료"
 BUSY = "다른 sync.sh가 돌고 있어"
 BUSY_RC = 75
-CONFIG_FILES = ["herdr/config.toml", "herdr/seat/seat.py", "ghostty/config.ghostty", "zsh/aliases.zsh"]
+CONFIG_FILES = ["herdr/config.toml", "ghostty/config.ghostty", "zsh/aliases.zsh"]
 STATUS_SCRIPTS = ["statusline-5hr-segment.sh", "statusline-skill-hints.sh", "statusline-sdd.py",
                   "statusline-session-name.sh"]
 

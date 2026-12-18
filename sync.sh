@@ -41,7 +41,7 @@ CCS="$HOME/.config/ccstatusline"
 STATUS_SCRIPTS="statusline-5hr-segment.sh statusline-skill-hints.sh statusline-sdd.py statusline-session-name.sh"   # ccstatusline custom-command 가 부르는 스크립트
 EXTRA_FILES="bin/daily-hub daily-hub.json"   # 하루 마감 페이지 래퍼·설정(claude-harness scripts/daily-hub). 2026-10-18
 MY_SKILL_SKIP="synced aside-browser herdr"   # 계정 동기화 · Aside 앱 관리 · 설치된 herdr가 정본(받기 단계가 만든다) → 옮기지 않음
-# herdr · Ghostty 설정 · 지휘 자리 스크립트 · 셸 alias. 레포 → ~/.config 받기만 한다(레포가 정본, export하지 않는다).
+# herdr · Ghostty 설정 · 셸 alias. 레포 → ~/.config 받기만 한다(레포가 정본, export하지 않는다). 지휘 자리 스크립트(seat.py)는 harness-studio `install.sh`가 깐다.
 # ~/.config/herdr 에는 소켓 · 로그 · 세션 파일이 있어 폴더를 통째로 지우거나 덮지 않고 이 파일들만 쓴다.
 CONFIG_FILES="herdr/config.toml ghostty/config.ghostty zsh/aliases.zsh"
 
