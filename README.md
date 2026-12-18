@@ -145,3 +145,4 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.claude-dotfiles.sy
 - 첫 적용 뒤 Claude Code가 설정 형식을 바꿔(예: `opus` → `opus[1m]`) 다음 `./sync.sh`가 멈출 수 있다. 버릴 거면 `git checkout -- .`, 맞으면 commit·push 한다.
 - 상태줄 스크립트를 추가하면 `sync.sh`의 `STATUS_SCRIPTS`에, 그 밖의 단일 파일은 `EXTRA_FILES`에 넣는다. 안 넣으면 export도 import도 안 된다.
 - 하네스 스크립트를 부르는 파일은 하네스를 release한 뒤에야 새 맥에서 돈다(설치 경로를 읽기 때문). 하네스가 없으면 그 조각만 비고 오류는 내지 않는다.
+- 테스트는 `python3 herdr/seat/step_tests.py --pr`(PR 직전 전체, `verify.test`)로 돈다. herdr 시험 세션을 띄우는 `*_herdr.py` 5개는 origin/main 뒤 그 테스트가 기대는 파일(`seat.py` · `herdr/config.toml` · `test_support.py` · 테스트 자신과 import하는 모듈)이 바뀌었거나, 무관 목록에 없는 애매한 파일이 바뀌었을 때만 돈다. 규칙은 `step_tests.py`의 `pick_herdr`다. 전부 돌리려면 `--all`을 준다.
