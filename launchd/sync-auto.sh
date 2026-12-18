@@ -52,7 +52,7 @@ if [ "$rc" -eq 0 ]; then
   rm -f "$LAST"
   exit 0
 fi
-if [ "$rc" -eq 75 ]; then   # 다른 sync.sh가 돌고 있다. 다음 주기에 다시 본다
+if [ "$rc" -eq 75 ] && printf '%s' "$out" | grep -q '다른 sync.sh가 돌고'; then   # 다음 주기에 다시 본다. 다른 명령의 우연한 75는 실패로 둔다
   log "건너뜀: 다른 sync.sh가 돌고 있습니다"
   exit 0
 fi
