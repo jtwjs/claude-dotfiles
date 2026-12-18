@@ -66,7 +66,7 @@ herdr_skill() {
 # <<< herdr-skill
 
 # ~/.zshrc 에 alias 파일을 부르는 줄이 없으면 받기 때 이 줄을 한 번만 끝에 더한다(있으면 건드리지 않는다).
-# 테스트(herdr/seat/test_sync_zshrc.py)가 이 블록만 떼어 HOME=<임시>로 돈다.
+# 테스트(tests/test_sync_zshrc.py)가 이 블록만 떼어 HOME=<임시>로 돈다.
 # >>> zshrc-alias
 ZSHRC="$HOME/.zshrc"
 ALIAS_SRC='[ -f "$HOME/.config/zsh/aliases.zsh" ] && source "$HOME/.config/zsh/aliases.zsh"'
@@ -212,7 +212,7 @@ if [ $FIRST -eq 0 ]; then
   cp -R "$A/skills" "$REPO/agents/skills"
   [ -f "$A/.skill-lock.json" ] && cp "$A/.skill-lock.json" "$REPO/agents/skill-lock.json"
   find "$REPO" -name .DS_Store -not -path "*/.git/*" -delete
-  # >>> secret-scan: 비밀값·회사 식별자 검사(실제 키 모양만). 회사 식별자는 공개 레포라 여기 적지 않고 레포 밖 목록(한 줄에 정규식 하나)에서 읽는다. herdr/seat/test_sync_scan.py가 이 줄부터 <<< 표시까지 떼어 돈다
+  # >>> secret-scan: 비밀값·회사 식별자 검사(실제 키 모양만). 회사 식별자는 공개 레포라 여기 적지 않고 레포 밖 목록(한 줄에 정규식 하나)에서 읽는다. tests/test_sync_scan.py가 이 줄부터 <<< 표시까지 떼어 돈다
   pat='sk-ant-|ghp_|github_pat_|gho_|AKIA[0-9A-Z]{16}|xox[abp]-|PRIVATE KEY'
   co="$HOME/.config/claude-dotfiles/company-patterns"; [ -f "$co" ] || { echo "ℹ️  $co 가 없어 회사 식별자 검사만 건너뜁니다"; co=/dev/null; }
   [ "$co" = /dev/null ] || { [ -s "$co" ] && ! grep -qE $'^$|^[[:space:]]|[[:space:]]$|\r|\xef\xbb\xbf' "$co"; } || die "$co 가 비었거나 빈 줄 · 줄 앞뒤 공백 · CR · BOM이 있습니다(보이지 않는 글자는 그 패턴을 조용히 끕니다). 한 줄에 정규식 하나로 고치세요"
