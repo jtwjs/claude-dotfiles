@@ -263,7 +263,7 @@ harness    검증  idle      21분 ⏰  2시간 3분   77k
 
 - 파일: `herdr/config.toml` · `ghostty/config.ghostty` · `herdr/seat/seat.py`(+ 테스트 둘). `sync.sh`가 앞의 셋을 `~/.config/` 아래 같은 자리로 복사한다
 - 명령: `seat.py up [--session] [--cwd] [--conductor conductor] [--timeout-min 15] [-- 지휘 claude 인자]` · `seat.py track TRACK --role verify|impl [--session] [--cwd] [--prompt] [-- 트랙 claude 인자]` · `seat.py board [--session] [--conductor] [--timeout-min] [--interval 2]`
-- 이름: 워크스페이스 `seat`, 탭 `지휘` · `트랙` · `뒤`, 에이전트 `conductor` · `<트랙>-verify` · `<트랙>-impl`(`[a-z][a-z0-9_-]{0,31}`)
+- 이름: 워크스페이스 `seat`, 탭 `지휘` · `트랙` · `뒤`, 에이전트 `conductor` · `<트랙>-verify` · `<트랙>-impl`(`[a-z][a-z0-9_-]{0,31}`) · 같은 트랙 둘째 구현 칸 `<트랙>-impl<숫자>`(claude 인자 `-n`으로 받는다, PR #23)
 - 순서(track): 이름 확인 → 신뢰 값(백업 · 원자적 쓰기 · 다시 읽기) → 칸 고르기 · 나누기 → `agent start --session-id <uuid>` → (준비되면) `agent prompt` → 장부 시작 줄
 - 순서(board 한 번): `agent list` → 상태 구간 갱신 → 새 blocked면 알림 → 시간 초과 판정(working은 기록만, 나머지는 구간에 1번) → 지휘 idle이면 미룬 것까지 한 줄로 넣기 → 사라진 트랙은 합계 줄 → 화면 그리기
 - 깨우는 줄: `[seat] timeout herdr-verify=blocked/16m harness-impl=idle/22m`
