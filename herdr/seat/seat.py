@@ -642,6 +642,17 @@ def sidebar_step(phase: str, minutes: int) -> str:
     return f"{minutes}분"
 
 
+SIDEBAR_W = 26  # herdr 사이드바 기본 폭
+
+
+def sidebar_label(ws_label, session, name) -> str:
+    """사이드바 칸 이름 「워크스페이스:세션 이름」. 세션 이름은 터미널 제목(Claude 세션 이름),
+    없으면 herdr 이름, 그것도 없으면 claude. 워크스페이스 label이 없으면 세션 이름만. 폭을 넘으면 자른다."""
+    who = _plain(session or "").strip() or _plain(name or "").strip() or "claude"
+    ws = _plain(ws_label or "").strip()
+    return _fit(f"{ws}:{who}" if ws else who, SIDEBAR_W)
+
+
 _CONDUCTOR_WORD = {"idle": "쉼", "done": "쉼", "working": "일함", "blocked": "승인 창", "unknown": "?"}
 _BLOCKED_WORD = "🔴 승인 창"
 # 상태판 트랙 표 열 너비: 칸 · 상태 · 머문 시간(열 머리 「머문 시간」)
@@ -1916,21 +1927,35 @@ class BoardLoop:
             return [], False
         return tr.events, True
 
-    def _report_meta(self, pane: str, step: str, waiting: str, now: float, warnings: List[str]) -> None:
-        """사이드바 칸 메타데이터. 값이 같고 30초가 안 지났으면 다시 보고하지 않는다."""
-        value = (step, waiting)
+    def _report_meta(self, pane: str, label: str, now: float, warnings: List[str],
+                     step: Optional[str] = None, waiting: Optional[str] = None) -> None:
+        """사이드바 칸 메타데이터: 보이는 이름(label), 트랙 칸이면 단계 · 기다림 토큰도.
+        값이 같고 30초가 안 지났으면 다시 보고하지 않는다."""
+        value = (label, step, waiting)
         last = self._meta.get(pane)
         if last is not None and last[0] == value and now - last[1] < META_REFRESH_S:
             return
+        args = ["pane", "report-metadata", pane, "--source", "seat", "--display-agent", label]
+        if step is not None:
+            args += ["--token", f"step={step}", "--token", f"waiting={waiting or ''}"]
         try:
-            self.h("pane", "report-metadata", pane, "--source", "seat", "--token", f"step={step}",
-                   "--token", f"waiting={waiting}", "--ttl-ms", str(META_TTL_MS))
+            self.h(*args, "--ttl-ms", str(META_TTL_MS))
         except HerdrError:
             self._meta.pop(pane, None)
             if "사이드바 보고 실패" not in warnings:
                 warnings.append("사이드바 보고 실패")
             return
         self._meta[pane] = (value, now)
+
+    def _ws_labels(self) -> Dict[str, str]:
+        """워크스페이스 id → label. 못 읽으면 빈 사전(사이드바 이름이 세션 이름만 된다)."""
+        try:
+            listed = self.h("workspace", "list")
+        except HerdrError:
+            return {}
+        spaces = listed.get("workspaces") if isinstance(listed, dict) else None
+        return {str(w.get("workspace_id")): str(w.get("label") or "")
+                for w in spaces if isinstance(w, dict)} if isinstance(spaces, list) else {}
 
     def _wake_cleanup(self, candidates: list, conductor_status: Optional[str], now: float) -> List[dict]:
         """새 지울 후보 하나로 지휘를 깨운다. 넣기 규칙은 timeout과 같다. 돌려줌: wake.jsonl에 쓸 줄들."""
@@ -2156,6 +2181,10 @@ class BoardLoop:
         watched = {t.get("name") for t in opened}
         finn: List[dict] = []
         tracks: List[dict] = []
+        ws_labels = self._ws_labels()
+        labels = {ag["pane_id"]: sidebar_label(ws_labels.get(str(ag.get("workspace_id"))),
+                                               ag.get("terminal_title_stripped"), ag.get("name"))
+                  for ag in agents if isinstance(ag.get("pane_id"), str)}
         for row in tick.rows:
             # 트랙 줄은 장부에 열린 트랙만. 칸이 뜬 바퀴에 장부 줄이 아직 없으면 다음 바퀴에 보인다
             if row["name"] not in watched:
@@ -2174,7 +2203,8 @@ class BoardLoop:
             phase = tp["text"]
             waiting_word = "승인 창" if row["status"] == "blocked" else ("답 대기" if row.get("waiting") else "")
             if row.get("pane_id"):
-                self._report_meta(row["pane_id"], sidebar_step(phase, row["minutes"]), waiting_word, now, warnings)
+                self._report_meta(row["pane_id"], labels.pop(row["pane_id"], None) or sidebar_label(None, None, name),
+                                  now, warnings, sidebar_step(phase, row["minutes"]), waiting_word)
             tracks.append({
                 "name": name,
                 "track": track,
@@ -2189,6 +2219,8 @@ class BoardLoop:
                 "minutes": row["minutes"],
                 "worktree": _tilde(cwd) if isinstance(cwd, str) else None,
             })
+        for pane, label in labels.items():  # 트랙이 아닌 칸(지휘 · 손으로 연 세션)은 이름만
+            self._report_meta(pane, label, now, warnings)
         # 스레드 · Finn 차례: 보이는 프로젝트에서 이어졌거나 사람 몫(열린 질문 · 설계서 · 열린 PR)이 있는 스레드
         threads: List[dict] = []
         decisions = 0
