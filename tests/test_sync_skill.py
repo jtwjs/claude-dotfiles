@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[1]
 SYNC = REPO / "sync.sh"
 BASH = shutil.which("bash") or "/bin/bash"
 SKILL = "---\nname: herdr\ndescription: 가짜 herdr 스킬\n---\n\n# herdr\n본문\n"
