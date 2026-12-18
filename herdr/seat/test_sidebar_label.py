@@ -82,7 +82,20 @@ class BoardReportsLabel(GuardTest):
         self.assertEqual(shown["w3:p8"], ("vault:claude", []))  # 세션 이름 없는 칸
         label, tokens = shown["w1:p2"]  # 트랙 칸: 이름 + 단계 · 기다림
         self.assertEqual(label, "seat:claude-dotfiles-a")
-        self.assertEqual([t.split("=")[0] for t in tokens], ["step", "waiting"])
+        self.assertEqual(tokens, ["step=0분", "waiting="])
+
+    def test_blocked_track_token_values(self):
+        self.ledger_start()
+        h = LabelHerdr([titled("a-verify", "blocked", "w1:p2", "x")])
+        seat.BoardLoop(h, "conductor", 15).once(B)
+        self.assertEqual(h.shown()["w1:p2"][1], ["step=0분", "waiting=승인 창"])
+
+    def test_name_only_report_clears_track_tokens(self):
+        # herdr는 같은 source의 토큰을 합친다(실측): 트랙이 닫힌 칸에 지난 단계가 남지 않게 지운다
+        h = LabelHerdr([titled(None, "idle", "w1:p1", "learn")])
+        seat.BoardLoop(h, "conductor", 15).once(B)
+        args = h.meta[0]
+        self.assertEqual([args[i + 1] for i, x in enumerate(args) if x == "--clear-token"], ["step", "waiting"])
 
     def test_herdr_names_are_not_renamed(self):
         self.ledger_start()

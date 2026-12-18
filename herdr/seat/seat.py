@@ -509,6 +509,32 @@ def progress_bar(done: int, total: int, width: int = 5) -> str:
 _PROGRESS_HEAD_RE = re.compile(r"^## 지금 하는 묶음 — (.+)$")
 _PROGRESS_MARKS = ("✅", "🟡", "🧊", "⬜", "🔴")
 _PROGRESS_WIDTH = 60  # 지휘 칸에서 줄이 접히지 않는 가로 상한
+_PROGRESS_RANGE_MAX = 50  # `2~7` 범위가 이보다 길면 오타로 보고 칸 하나로 둔다(바퀴가 멈추지 않게)
+
+
+def _table_cells(line: str) -> List[str]:
+    r"""마크다운 표 줄 → 칸들. `\|`와 백틱 안의 `|`는 칸 경계로 보지 않는다."""
+    cells, cur, code, i = [], "", False, 0
+    s = line.strip()
+    if s.startswith("|"):
+        s = s[1:]
+    while i < len(s):
+        ch = s[i]
+        if ch == "\\" and i + 1 < len(s) and s[i + 1] == "|":
+            cur += "|"
+            i += 2
+            continue
+        if ch == "`":
+            code = not code
+        if ch == "|" and not code:
+            cells.append(cur.strip())
+            cur = ""
+        else:
+            cur += ch
+        i += 1
+    if cur.strip():
+        cells.append(cur.strip())
+    return cells
 
 
 def _progress_mark(status: str) -> str:
@@ -538,7 +564,7 @@ def parse_progress(text: str) -> Optional[dict]:
         if s.startswith("## "):
             break
         if s.startswith("|"):
-            rows.append([c.strip() for c in s.strip("|").split("|")])
+            rows.append(_table_cells(s))
         elif rows:
             break
     if len(rows) < 3 or not rows[0] or rows[0][0] != "순서" or "상태" not in rows[0]:
@@ -551,7 +577,7 @@ def parse_progress(text: str) -> Optional[dict]:
         mark = _progress_mark(r[col]) if col < len(r) else "❔"
         rng = re.fullmatch(r"(\d+)~(\d+)", order)
         sub = re.fullmatch(r"(\d+)([a-z])", order)
-        if rng and int(rng.group(1)) <= int(rng.group(2)):
+        if rng and 0 <= int(rng.group(2)) - int(rng.group(1)) < _PROGRESS_RANGE_MAX:
             cells += [{"label": str(n), "mark": mark, "sub": None, "count": True}
                       for n in range(int(rng.group(1)), int(rng.group(2)) + 1)]
         elif sub:
@@ -1938,6 +1964,8 @@ class BoardLoop:
         args = ["pane", "report-metadata", pane, "--source", "seat", "--display-agent", label]
         if step is not None:
             args += ["--token", f"step={step}", "--token", f"waiting={waiting or ''}"]
+        else:  # herdr는 같은 source의 토큰을 합친다: 트랙에서 빠진 칸의 지난 단계가 남지 않게 지운다(실측)
+            args += ["--clear-token", "step", "--clear-token", "waiting"]
         try:
             self.h(*args, "--ttl-ms", str(META_TTL_MS))
         except HerdrError:

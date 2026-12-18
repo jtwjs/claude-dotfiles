@@ -85,6 +85,18 @@ class ParseProgress(unittest.TestCase):
         p = seat.parse_progress(PROGRESS_MD.replace("| 🧊 |", "| 얼림 |"))
         self.assertTrue(_cells(p).endswith("❔7"))
 
+    def test_pipe_inside_cell_does_not_shift_columns(self):
+        md = (PROGRESS_MD.replace("| 하네스 · stack-kits의", "| 하네스 \\| stack-kits의")
+              .replace("| 같은 노트 — 옮기기 |", "| 같은 노트 `a | tail` 옮기기 |"))
+        p = seat.parse_progress(md)
+        self.assertEqual((p["done"], p["total"]), (1, 8))
+        self.assertEqual(_cells(p), "✅0 🟡1(2/4) 🟡D17 🧊2 🧊3 🧊4 🧊5 🧊6 🧊7")
+
+    def test_huge_range_is_one_cell(self):
+        p = seat.parse_progress(PROGRESS_MD.replace("| 2~7 |", "| 2~3000000 |"))
+        self.assertTrue(_cells(p).endswith("🟡D17 🧊2~3000000"), _cells(p))
+        self.assertEqual(p["total"], 2)
+
     def test_broken_inputs_are_none(self):
         no_head = PROGRESS_MD.replace("## 지금 하는 묶음 — ", "## 묶음 ")
         no_table = PROGRESS_MD.split("| 순서 |")[0]
