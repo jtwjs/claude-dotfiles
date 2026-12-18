@@ -43,7 +43,7 @@ EXTRA_FILES="bin/daily-hub daily-hub.json"   # 하루 마감 페이지 래퍼·�
 MY_SKILL_SKIP="synced aside-browser herdr"   # 계정 동기화 · Aside 앱 관리 · 설치된 herdr가 정본(받기 단계가 만든다) → 옮기지 않음
 # herdr · Ghostty 설정 · 지휘 자리 스크립트 · 셸 alias. 레포 → ~/.config 받기만 한다(레포가 정본, export하지 않는다).
 # ~/.config/herdr 에는 소켓 · 로그 · 세션 파일이 있어 폴더를 통째로 지우거나 덮지 않고 이 파일들만 쓴다.
-CONFIG_FILES="herdr/config.toml herdr/seat/seat.py ghostty/config.ghostty zsh/aliases.zsh"
+CONFIG_FILES="herdr/config.toml ghostty/config.ghostty zsh/aliases.zsh"
 
 die() { echo "✋ $*" >&2; exit 1; }
 
@@ -290,7 +290,6 @@ done
 for f in $CONFIG_FILES; do
   mkdir -p "$(dirname "$HOME/.config/$f")" && cp "$REPO/$f" "$HOME/.config/$f"
 done
-chmod +x "$HOME/.config/herdr/seat/seat.py"
 zshrc_add_alias
 
 for d in "$REPO"/claude/skills/*/; do
