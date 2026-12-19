@@ -1,5 +1,7 @@
 # claude-dotfiles
 
+> ⚠️ 이 레포는 보관됐다(2026-12). 내용은 [jtwjs/claude-harness](https://github.com/jtwjs/claude-harness)의 [`dotfiles/`](https://github.com/jtwjs/claude-harness/tree/main/dotfiles)로 옮겨 갔다(출발 커밋 646a65b). 새 변경은 그쪽에 한다. 이 레포는 옛 히스토리로만 둔다.
+
 내 맥의 Claude Code 환경을 다른 맥에서도 그대로 쓰기 위한 레포다. 명령은 `./sync.sh` 하나다.
 
 ## 세 레포의 관계
