@@ -49,7 +49,7 @@ cd ~/repos/claude-dotfiles && ./sync.sh --first
 | MCP 서버 context7 | `claude/mcp-servers.json` |
 | herdr 설정(자체 알림 · 소리 끔) → `~/.config/herdr/config.toml` | `herdr/config.toml` |
 | Ghostty 설정(글꼴) → `~/.config/ghostty/config.ghostty` | `ghostty/config.ghostty` |
-| 지휘 자리 스크립트 `up` · `track` · `board` → `~/.config/herdr/seat/seat.py` | `herdr/seat/seat.py` |
+| 지휘 자리 스크립트 `up` · `track` · `board` → `~/.config/herdr/seat/seat.py` | harness-studio 레포 `seat/seat.py`(그 레포 `./install.sh`로 깐다) |
 | 셸 alias 7개 → `~/.config/zsh/aliases.zsh`. `~/.zshrc`에 부르는 줄이 없으면 받기 때 끝에 한 줄 더한다(아래 「셸 alias」) | `zsh/aliases.zsh` |
 | herdr 연동 SessionStart 훅 줄(herdr가 Claude 세션을 칸에 잇는다). 훅이 부르는 `~/.claude/hooks/herdr-agent-state.sh`는 herdr가 관리하는 파일이라 옮기지 않고, 새 맥에서 `herdr integration install claude`로 깐다 | `claude/settings.json` |
 
@@ -64,6 +64,7 @@ cd ~/repos/claude-dotfiles && ./sync.sh --first
 2. 위 빠른 시작 → ./sync.sh --first
    회사 식별자 목록 ~/.config/claude-dotfiles/company-patterns 를 만든다(없으면 sync.sh가 회사 식별자 검사를 건너뛴다)
    herdr를 쓰면 → herdr integration install claude (settings 의 SessionStart 훅이 부르는 스크립트를 깐다)
+   지휘 자리를 쓰면 → harness-studio clone → ./install.sh (seat.py를 깐다)
 3. gh auth login(개인 jtwjs + 새 회사 계정) → claude-env-private clone → ./bootstrap.sh (새 회사는 portable 만 · 같은 회사 기기 교체는 --company <이름>)
 4. claude.ai 커넥터 다시 연결: Slack · Atlassian · GitBook · Claude Docs · Chrome 확장
 5. 확인: claude -p 로 Slack 자기 DM 1건 → 오면 루틴·자동화 잡이 돈다
@@ -82,7 +83,7 @@ cd ~/repos/claude-dotfiles && ./sync.sh --first
     아니오 → git pull → 이 맥에 적용 → Claude Code 재시작
 ```
 
-herdr · Ghostty 설정, `seat.py`, 셸 alias는 레포가 정본이라 레포에서 고치고 `./sync.sh`로 받는다(맥에서 고치면 다음 sync 때 diff로 묻는다). `claude/` · `agents/`와 방향이 반대다.
+herdr · Ghostty 설정, 셸 alias는 레포가 정본이라 레포에서 고치고 `./sync.sh`로 받는다(맥에서 고치면 다음 sync 때 diff로 묻는다). `claude/` · `agents/`와 방향이 반대다. `seat.py`는 harness-studio 레포가 정본이고 그 레포 `install.sh`로 깐다.
 
 `--first`는 내보내기를 건너뛰고 받기만 한다. `--yes`는 실행되는 설정 확인(y/N)을 묻지 않고 적용한다(자동 받기가 쓴다). 둘은 같이 쓸 수 있다. 같은 레포에서 `sync.sh`가 이미 돌고 있으면 둘째는 바로 끝난다(종료 75). 재시작 후 플러그인이 안 보이면 `/reload-plugins`, 설정 출처는 `/status`로 본다.
 
@@ -145,4 +146,4 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.claude-dotfiles.sy
 - 첫 적용 뒤 Claude Code가 설정 형식을 바꿔(예: `opus` → `opus[1m]`) 다음 `./sync.sh`가 멈출 수 있다. 버릴 거면 `git checkout -- .`, 맞으면 commit·push 한다.
 - 상태줄 스크립트를 추가하면 `sync.sh`의 `STATUS_SCRIPTS`에, 그 밖의 단일 파일은 `EXTRA_FILES`에 넣는다. 안 넣으면 export도 import도 안 된다.
 - 하네스 스크립트를 부르는 파일은 하네스를 release한 뒤에야 새 맥에서 돈다(설치 경로를 읽기 때문). 하네스가 없으면 그 조각만 비고 오류는 내지 않는다.
-- 테스트는 `python3 herdr/seat/step_tests.py --pr`(PR 직전 전체, `verify.test`)로 돈다. herdr 시험 세션을 띄우는 `*_herdr.py` 5개는 origin/main 뒤 그 테스트가 기대는 파일(`seat.py` · `herdr/config.toml` · `test_support.py` · 테스트 자신과 import하는 모듈)이 바뀌었거나, 무관 목록에 없는 애매한 파일이 바뀌었을 때만 돈다. 규칙은 `step_tests.py`의 `pick_herdr`다. 전부 돌리려면 `--all`을 준다.
+- 테스트는 `python3 -m unittest discover -s tests`(`verify.test`)로 돈다. sync.sh 테스트 5개다.

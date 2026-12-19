@@ -41,9 +41,9 @@ CCS="$HOME/.config/ccstatusline"
 STATUS_SCRIPTS="statusline-5hr-segment.sh statusline-skill-hints.sh statusline-sdd.py statusline-session-name.sh"   # ccstatusline custom-command 가 부르는 스크립트
 EXTRA_FILES="bin/daily-hub daily-hub.json"   # 하루 마감 페이지 래퍼·설정(claude-harness scripts/daily-hub). 2026-10-18
 MY_SKILL_SKIP="synced aside-browser herdr"   # 계정 동기화 · Aside 앱 관리 · 설치된 herdr가 정본(받기 단계가 만든다) → 옮기지 않음
-# herdr · Ghostty 설정 · 지휘 자리 스크립트 · 셸 alias. 레포 → ~/.config 받기만 한다(레포가 정본, export하지 않는다).
+# herdr · Ghostty 설정 · 셸 alias. 레포 → ~/.config 받기만 한다(레포가 정본, export하지 않는다). 지휘 자리 스크립트(seat.py)는 harness-studio `install.sh`가 깐다.
 # ~/.config/herdr 에는 소켓 · 로그 · 세션 파일이 있어 폴더를 통째로 지우거나 덮지 않고 이 파일들만 쓴다.
-CONFIG_FILES="herdr/config.toml herdr/seat/seat.py ghostty/config.ghostty zsh/aliases.zsh"
+CONFIG_FILES="herdr/config.toml ghostty/config.ghostty zsh/aliases.zsh"
 
 die() { echo "✋ $*" >&2; exit 1; }
 
@@ -66,7 +66,7 @@ herdr_skill() {
 # <<< herdr-skill
 
 # ~/.zshrc 에 alias 파일을 부르는 줄이 없으면 받기 때 이 줄을 한 번만 끝에 더한다(있으면 건드리지 않는다).
-# 테스트(herdr/seat/test_sync_zshrc.py)가 이 블록만 떼어 HOME=<임시>로 돈다.
+# 테스트(tests/test_sync_zshrc.py)가 이 블록만 떼어 HOME=<임시>로 돈다.
 # >>> zshrc-alias
 ZSHRC="$HOME/.zshrc"
 ALIAS_SRC='[ -f "$HOME/.config/zsh/aliases.zsh" ] && source "$HOME/.config/zsh/aliases.zsh"'
@@ -212,7 +212,7 @@ if [ $FIRST -eq 0 ]; then
   cp -R "$A/skills" "$REPO/agents/skills"
   [ -f "$A/.skill-lock.json" ] && cp "$A/.skill-lock.json" "$REPO/agents/skill-lock.json"
   find "$REPO" -name .DS_Store -not -path "*/.git/*" -delete
-  # >>> secret-scan: 비밀값·회사 식별자 검사(실제 키 모양만). 회사 식별자는 공개 레포라 여기 적지 않고 레포 밖 목록(한 줄에 정규식 하나)에서 읽는다. herdr/seat/test_sync_scan.py가 이 줄부터 <<< 표시까지 떼어 돈다
+  # >>> secret-scan: 비밀값·회사 식별자 검사(실제 키 모양만). 회사 식별자는 공개 레포라 여기 적지 않고 레포 밖 목록(한 줄에 정규식 하나)에서 읽는다. tests/test_sync_scan.py가 이 줄부터 <<< 표시까지 떼어 돈다
   pat='sk-ant-|ghp_|github_pat_|gho_|AKIA[0-9A-Z]{16}|xox[abp]-|PRIVATE KEY'
   co="$HOME/.config/claude-dotfiles/company-patterns"; [ -f "$co" ] || { echo "ℹ️  $co 가 없어 회사 식별자 검사만 건너뜁니다"; co=/dev/null; }
   [ "$co" = /dev/null ] || { [ -s "$co" ] && ! grep -qE $'^$|^[[:space:]]|[[:space:]]$|\r|\xef\xbb\xbf' "$co"; } || die "$co 가 비었거나 빈 줄 · 줄 앞뒤 공백 · CR · BOM이 있습니다(보이지 않는 글자는 그 패턴을 조용히 끕니다). 한 줄에 정규식 하나로 고치세요"
@@ -290,7 +290,6 @@ done
 for f in $CONFIG_FILES; do
   mkdir -p "$(dirname "$HOME/.config/$f")" && cp "$REPO/$f" "$HOME/.config/$f"
 done
-chmod +x "$HOME/.config/herdr/seat/seat.py"
 zshrc_add_alias
 
 for d in "$REPO"/claude/skills/*/; do

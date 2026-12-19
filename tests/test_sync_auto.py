@@ -16,7 +16,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[1]
 AUTO = REPO / "launchd" / "sync-auto.sh"
 PLIST = REPO / "launchd" / "local.claude-dotfiles.sync.plist"
 BASH = shutil.which("bash") or "/bin/bash"
